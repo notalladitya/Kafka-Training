@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A share-partition step by step</title>
+<link rel="icon" href="../favicon.svg">
+<script>
+  // Follow the theme that the reader chose on the course site, if any.
+  try { var t = localStorage.getItem("theme"); if (t === "dark" || t === "light") document.documentElement.setAttribute("data-theme", t); } catch (e) {}
+</script>
+<style>
+  :root { --bg:#ffffff; --fg:#1c1e21; --muted:#525860; --card:#f5f6f7; --border:#dadde1; --accent:#1d6b85; --accent-fg:#ffffff; --link:#1d6b85; --focus:#1d6b85; --btn2:#ebedf0; --btn2fg:#1c1e21; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg:#1b1b1d; --fg:#e3e3e3; --muted:#b4b8be; --card:#242526; --border:#444950; --accent:#5cc0dc; --accent-fg:#1b1b1d; --link:#5cc0dc; --focus:#5cc0dc; --btn2:#303846; --btn2fg:#e3e3e3; }
+  }
+  :root[data-theme="dark"] { --bg:#1b1b1d; --fg:#e3e3e3; --muted:#b4b8be; --card:#242526; --border:#444950; --accent:#5cc0dc; --accent-fg:#1b1b1d; --link:#5cc0dc; --focus:#5cc0dc; --btn2:#303846; --btn2fg:#e3e3e3; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width:960px; margin:0 auto; padding:16px; overflow-wrap:break-word; }
+  #caption code, li code, p code { overflow-wrap:anywhere; }
+  .back-link { display:inline-block; font-size:0.875rem; margin:4px 0 8px; }
+  h1 { font-size:1.5rem; margin:0.2em 0 0.4em; }
+  h2 { font-size:1.15rem; margin:1.4em 0 0.4em; }
+  p, li { max-width:72ch; }
+  .muted { color:var(--muted); font-size:0.9rem; }
+  svg { width:100%; height:auto; display:block; border:1px solid var(--border); border-radius:8px; }
+  .controls { display:flex; gap:8px; align-items:center; margin:12px 0 4px; flex-wrap:wrap; }
+  button { border:0; border-radius:6px; padding:8px 18px; font:600 1rem system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; cursor:pointer; }
+  #next { background:var(--accent); color:var(--accent-fg); }
+  #count { color:var(--accent); font-weight:600; }
+  #back { background:var(--btn2); color:var(--btn2fg); }
+  button:disabled { opacity:0.45; cursor:default; }
+  .keys { margin-left:auto; }
+  :focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+  #caption { background:var(--card); border:1px solid var(--border); border-left:3px solid var(--accent); border-radius:6px; padding:12px 14px; min-height:6.5em; }
+  table { border-collapse:collapse; margin:8px 0; font-size:0.95rem; display:block; overflow-x:auto; max-width:100%; }
+  th, td { border:1px solid var(--border); padding:4px 10px; text-align:left; }
+  th { background:var(--card); }
+  @media (max-width:480px) { table { font-size:0.85rem; } th, td { padding:4px 6px; } td code { word-break:break-all; } }
+  code { font-family: ui-monospace, Consolas, monospace; font-size:0.92em; }
+  a { color:var(--link); }
+  /* SVG: the SVG keeps its white background in both themes. */
+  .t { font:14px system-ui, sans-serif; fill:#1c1e21; }
+  .t.small { font-size:12px; fill:#4a4f57; }
+  .t.tiny { font-size:10px; fill:#1c1e21; }
+  .t.bold { font-weight:700; }
+  .t.on { fill:#1d6b85; font-weight:700; }
+  .t.bad { fill:#b3261e; font-weight:700; }
+</style>
+</head>
+<body>
+<main>
+  <a class="back-link" href="../k2-6">Back to the course</a>
+  <h1>A share-partition step by step</h1>
+
+  <p>The topic <code>jobs</code> has one partition with ten records, offsets 0 to 9. The share group <code>workers</code> has two consumers, A and B, and both read this partition. The group uses the default 30-second acquisition lock and delivery limit of 5. Its dead-letter queue (DLQ) is <code>dlq.jobs</code>.</p>
+  <p>Each number above a state shows the offset. This example uses two batches of five records. Both consumers use explicit acknowledgements, <code>share.acquire.mode=record_limit</code> and <code>max.poll.records=5</code>. The times and the split between consumers illustrate one possible run. Use <b>Next</b> to step through.</p>
+
+  <svg id="diagram" viewBox="0 0 900 560" role="img" aria-labelledby="svgTitle">
+    <rect x="0" y="0" width="900" height="560" fill="#ffffff"/>
+    <title id="svgTitle">Ten records of one share-partition, with their states, delivery counts, the SPSO and SPEO markers, two consumers and a dead-letter queue topic</title>
+    <g id="dyn"></g>
+  </svg>
+
+  <div class="controls">
+    <button id="back" type="button">Back</button>
+    <button id="next" type="button">Next</button>
+    <span class="muted" id="count"></span>
+    <span class="muted keys">You can also use the left and right arrow keys.</span>
+  </div>
+  <div id="caption" aria-live="polite"></div>
+
+  <h2>The rules in the diagram</h2>
+  <ul>
+    <li>A fetch acquires Available records for one consumer. Each acquisition adds 1 to the delivery count of the record and starts an acquisition lock.</li>
+    <li><code>ACCEPT</code> makes a record Acknowledged. Below the delivery limit, <code>RELEASE</code> or an expired lock makes it Available again. <code>REJECT</code> ends its deliveries at once. A successful <code>RENEW</code> restarts the lock without increasing the count.</li>
+    <li>When a record fails at the delivery limit, or a consumer rejects it, the broker archives it. With a DLQ (Kafka 4.4, <code>share.version=2</code>), the record enters Archiving while the broker tries to write a DLQ record. The broker can archive it even if that write fails.</li>
+    <li>The share-partition start offset (SPSO) advances past consecutive Acknowledged or Archived records at the start of the window. Retention can also move it forward if Kafka deletes older records. The share-partition end offset (SPEO) marks the last offset in a nonempty window.</li>
+    <li>A new partition leader restores the saved state without the old acquisition locks. It can deliver unfinished records again. Kafka stores delivery counts only approximately.</li>
+  </ul>
+  <table>
+    <tr><th>Setting</th><th>Where</th><th>Default in Kafka 4.4</th></tr>
+    <tr><td><code>group.share.record.lock.duration.ms</code></td><td>broker (group: <code>share.record.lock.duration.ms</code>)</td><td>30000 (30 s)</td></tr>
+    <tr><td><code>group.share.delivery.count.limit</code></td><td>broker (group: <code>share.delivery.count.limit</code>)</td><td>5</td></tr>
+    <tr><td><code>group.share.partition.max.record.locks</code></td><td>broker (group: <code>share.partition.max.record.locks</code>)</td><td>2000</td></tr>
+    <tr><td><code>errors.deadletterqueue.topic.name</code></td><td>group</td><td>none (no DLQ)</td></tr>
+    <tr><td><code>errors.deadletterqueue.group.enable</code></td><td>topic (the DLQ topic)</td><td><code>false</code></td></tr>
+  </table>
+  <p class="muted">The example skips group membership, partition assignment, state storage, lock renewal and transactions. Any member can acquire a record after another member releases it below the delivery limit.</p>
+  <p class="muted">We checked these sources on 2026-12-22. See the Apache Kafka 4.4 guides <a href="https://kafka.apache.org/44/design/design/#the-share-consumer">The Share Consumer</a> and <a href="https://kafka.apache.org/44/operations/basic-kafka-operations/#managing-share-groups">Managing share groups</a>. For the state transitions, see <a href="https://cwiki.apache.org/confluence/spaces/KAFKA/pages/255070434/KIP-932+Queues+for+Kafka">KIP-932</a>, <a href="https://cwiki.apache.org/confluence/spaces/KAFKA/pages/373885564/KIP-1191+Dead-letter+queues+for+share+groups">KIP-1191</a> and <a href="https://github.com/apache/kafka/blob/4.4.0/server/src/main/java/org/apache/kafka/server/share/fetch/RecordState.java"><code>RecordState.java</code></a> in Kafka 4.4.0.</p>
+</main>
+
+<script>
+(function () {
+  // Each record: [state, owner, delivery count]. States: av Available, aq Acquired, ac Acknowledged, ag Archiving, ar Archived.
+  function fill(spec) {
+    var r = [];
+    for (var o = 0; o < 10; o++) r.push(["av", "", 0]);
+    for (var k = 0; k < spec.length; k++) {
+      for (var o2 = spec[k][0]; o2 <= spec[k][1]; o2++) r[o2] = [spec[k][2], spec[k][3], spec[k][4]];
+    }
+    return r;
+  }
+  var steps = [
+    { time:"t = 0 s", recs:fill([]), spso:0, speo:null,
+      a:"Waiting for records", b:"Waiting for records", dlq:"",
+      text:"<b>Start.</b> The share group reads the partition for the first time. It has <code>share.auto.offset.reset=earliest</code>, so it starts at offset 0. All ten records are <b>Available</b>, and none is in flight yet. The SPSO (share-partition start offset) is 0." },
+    { time:"t = 0 s", recs:fill([[0,4,"aq","A",1]]), spso:0, speo:4,
+      a:"Has offsets 0-4, lock ends at t = 30 s", b:"Waiting for records", dlq:"",
+      text:"<b>A fetches.</b> The share-partition leader acquires offsets 0 to 4 for consumer A. Each record gets delivery count 1 and an acquisition lock of 30 seconds. While the lock holds, no other member gets these records. The SPEO (share-partition end offset) is now 4." },
+    { time:"t = 1 s", recs:fill([[0,4,"aq","A",1],[5,9,"aq","B",1]]), spso:0, speo:9,
+      a:"Has offsets 0-4, lock ends at t = 30 s", b:"Has offsets 5-9, lock ends at t = 31 s", dlq:"",
+      text:"<b>B fetches.</b> Consumer B reads the <b>same partition</b> and gets offsets 5 to 9. In a consumer group, only one member would own this partition. Both consumers now work in parallel." },
+    { time:"t = 3 s", recs:fill([[0,4,"aq","A",1],[5,9,"ac","",1]]), spso:0, speo:9,
+      a:"Has offsets 0-4, lock ends at t = 30 s", b:"Sent ACCEPT for 5-9", dlq:"",
+      text:"<b>B accepts.</b> B finishes fast and acknowledges offsets 5 to 9 with <code>ACCEPT</code>. They become <b>Acknowledged</b>. The SPSO stays at 0, because offset 0 is not final yet. The SPSO moves only from the start of the window." },
+    { time:"t = 30 s", recs:fill([[0,4,"av","",1],[5,9,"ac","",1]]), spso:0, speo:9, badA:true,
+      a:"Crashed at t = 10 s, no acknowledgement", b:"Waiting for records", dlq:"",
+      text:"<b>The lock expires.</b> A crashed at t = 10 s and never acknowledged its records. At t = 30 s, the locks of offsets 0 to 4 expire, and the records become <b>Available</b> again. Their delivery count stays 1 until the next acquisition. If A did some work before the crash, B might repeat it." },
+    { time:"t = 31 s", recs:fill([[0,4,"aq","B",2],[5,9,"ac","",1]]), spso:0, speo:9, badA:true,
+      a:"Crashed, not yet removed from the group", b:"Has offsets 0-4, lock ends at t = 61 s", dlq:"",
+      text:"<b>B fetches again.</b> B acquires offsets 0 to 4. The Java method <code>ConsumerRecord.deliveryCount()</code> now returns an optional value of 2. The count cannot tell B whether A finished the work. The group coordinator removes A later, when the session timeout (45 s by default) ends." },
+    { time:"t = 33 s", recs:fill([[0,1,"ac","",2],[2,2,"av","",2],[3,4,"ac","",2],[5,9,"ac","",1]]), spso:2, speo:9, badA:true,
+      a:"Crashed", b:"ACCEPT 0, 1, 3, 4 and RELEASE 2", dlq:"",
+      text:"<b>Accept and release.</b> B accepts offsets 0, 1, 3 and 4. B sends <code>RELEASE</code> for offset 2, which becomes Available again. The <b>SPSO moves to 2</b> and stops there, even though offsets 3 to 9 are final. The lag counts unfinished work here. Only one job remains, so <code>LAG</code> is 1 even though the window spans eight offsets." },
+    { time:"t = 40 s", recs:fill([[0,1,"ac","",2],[2,2,"aq","B",5],[3,4,"ac","",2],[5,9,"ac","",1]]), spso:2, speo:9, badA:true,
+      a:"Crashed", b:"Has offset 2 on delivery 5", dlq:"",
+      text:"<b>A poison record.</b> Offset 2 fails every time. B gets it for the third and the fourth time and releases it each time. Now B has it with delivery count 5, which is the limit. B could still accept this attempt and avoid the DLQ." },
+    { time:"t = 41 s", recs:fill([[0,1,"ac","",2],[2,2,"ag","",5],[3,4,"ac","",2],[5,9,"ac","",1]]), spso:2, speo:9, bad:true, badA:true,
+      a:"Crashed", b:"Sent RELEASE for offset 2", dlq:"Writing a DLQ record for jobs-0, offset 2 ...",
+      text:"<b>Archiving.</b> B releases offset 2 again, at the limit, so the broker does not make it Available. The record enters <b>Archiving</b> while the broker tries to write a DLQ record. A <code>REJECT</code> at any delivery has the same result. Without a DLQ, the broker archives the record at once." },
+    { time:"t = 41 s", recs:fill([[0,1,"ac","",2],[2,2,"ar","",5],[3,4,"ac","",2],[5,9,"ac","",1]]), spso:10, speo:null, badA:true,
+      a:"Crashed", b:"Waiting for new records", dlq:"1 record for jobs-0, offset 2. Delivery count 5.",
+      text:"<b>Archived.</b> The DLQ write succeeds and the broker marks offset 2 as <b>Archived</b>. Now every record is final, so the <b>SPSO jumps to 10</b> and <code>LAG</code> drops to 0. By default, the DLQ record holds only headers. Set <code>errors.deadletterqueue.copy.record.enable=true</code> to copy the key and the value too." }
+  ];
+
+  var NS = "http://www.w3.org/2000/svg";
+  var dyn = document.getElementById("dyn");
+  var X0 = 30, CW = 84, BW = 80, Y0 = 80, BH = 100;
+  var STYLE = {
+    av: { fill:"#ffffff", stroke:"#8a9099", label:"Available" },
+    aq: { fill:"#fde3c4", stroke:"#b26a00", label:"Acquired" },
+    ac: { fill:"#cfe3ea", stroke:"#1d6b85", label:"Acknowledged" },
+    ag: { fill:"#f6d2cf", stroke:"#b3261e", label:"Archiving" },
+    ar: { fill:"#e4e6e9", stroke:"#5f646b", label:"Archived" }
+  };
+
+  function el(name, attrs, text) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (text !== undefined) e.textContent = text;
+    dyn.appendChild(e);
+    return e;
+  }
+
+  var diagram = document.getElementById("diagram");
+  var narrow = window.matchMedia("(max-width: 760px)");
+
+  function drawCompact(s) {
+    el("text", {x:10, y:21, "class":"t bold"}, "jobs-0 in group workers");
+    el("text", {x:330, y:21, "text-anchor":"end", "class":"t on"}, s.time);
+    s.recs.forEach(function (r, offset) {
+      var x = 8 + (offset % 5) * 66, y = offset < 5 ? 33 : 107;
+      var st = STYLE[r[0]];
+      el("rect", {x:x, y:y, width:60, height:66, rx:4, fill:st.fill, stroke:st.stroke, "stroke-width":1.5});
+      function line(dy, value, cls) {
+        el("text", {x:x + 30, y:y + dy, "text-anchor":"middle", "class":cls}, value);
+      }
+      line(18, offset + (r[1] ? " · " + r[1] : ""), "t bold");
+      line(38, r[0] === "ac" ? "Ack" : st.label, "t small");
+      line(56, "count " + r[2], "t small");
+    });
+    el("text", {x:10, y:194, "class":"t small"}, "Ack = Acknowledged. Count = deliveries.");
+    el("text", {x:10, y:218, "class":"t on"}, "SPSO = " + s.spso);
+    el("text", {x:330, y:218, "text-anchor":"end", "class":"t bold"}, s.speo === null ? "Empty window" : "SPEO = " + s.speo);
+    [["Consumer A", s.a, s.badA], ["Consumer B", s.b], ["DLQ topic dlq.jobs", s.dlq || "empty"]].forEach(function (item, index) {
+      var y = 230 + index * 56;
+      el("rect", {x:8, y:y, width:324, height:50, rx:5, fill:index === 2 && s.dlq ? "#fdf0ef" : "#f5f6f7", stroke:"#dadde1"});
+      el("text", {x:16, y:y + 19, "class":"t bold"}, item[0]);
+      el("text", {x:16, y:y + 39, "class":item[2] ? "t bad" : "t"}, item[1]);
+    });
+  }
+
+  function draw(s) {
+    while (dyn.firstChild) dyn.removeChild(dyn.firstChild);
+    diagram.setAttribute("viewBox", narrow.matches ? "0 0 340 400" : "0 0 900 560");
+    if (narrow.matches) return drawCompact(s);
+    el("text", { x: 30, y: 34, "class": "t bold" }, "Share-partition jobs-0 in share group workers");
+    el("text", { x: 870, y: 34, "text-anchor": "end", "class": "t on" }, s.time);
+    for (var o = 0; o < 10; o++) {
+      var r = s.recs[o], st = STYLE[r[0]], x = X0 + o * CW;
+      el("rect", { x: x, y: Y0, width: BW, height: BH, rx: 5, fill: st.fill, stroke: st.stroke, "stroke-width": r[0] === "av" ? 1.5 : 2.5 });
+      el("text", { x: x + BW / 2, y: Y0 + 22, "text-anchor": "middle", "class": "t bold" }, String(o));
+      el("text", { x: x + BW / 2, y: Y0 + 46, "text-anchor": "middle", "class": "t tiny" }, st.label);
+      el("text", { x: x + BW / 2, y: Y0 + 66, "text-anchor": "middle", "class": "t small" }, r[1] ? "by " + r[1] : "");
+      el("text", { x: x + BW / 2, y: Y0 + 88, "text-anchor": "middle", "class": "t small" }, r[2] ? "count " + r[2] : "count 0");
+    }
+    // SPSO marker: left edge of the first non-final record.
+    var sx = X0 + s.spso * CW - 2;
+    el("line", { x1: sx, y1: Y0 - 12, x2: sx, y2: Y0 + BH + 14, stroke: "#1d6b85", "stroke-width": 3, "stroke-dasharray": "8 5" });
+    el("text", { x: sx, y: Y0 + BH + 32, "text-anchor": s.spso >= 9 ? "end" : "start", "class": "t on" }, "SPSO = " + s.spso);
+    // SPEO marker: right edge of the last record in flight.
+    if (s.speo !== null) {
+      var ex = X0 + s.speo * CW + BW + 2;
+      el("line", { x1: ex, y1: Y0 - 12, x2: ex, y2: Y0 + BH + 14, stroke: "#b26a00", "stroke-width": 3, "stroke-dasharray": "3 4" });
+      el("text", { x: ex, y: Y0 + BH + 54, "text-anchor": "end", "class": "t bold" }, "SPEO = " + s.speo);
+    } else {
+      el("text", { x: 870, y: Y0 + BH + 54, "text-anchor": "end", "class": "t small" }, "Empty window (SPEO marker hidden)");
+    }
+    // Consumers
+    var cy = 260;
+    [["Consumer A", s.a, s.badA], ["Consumer B", s.b, false]].forEach(function (c, i) {
+      var x = 30 + i * 430;
+      el("rect", { x: x, y: cy, width: 410, height: 70, rx: 6, fill: "#f5f6f7", stroke: c[2] ? "#b3261e" : "#dadde1", "stroke-width": c[2] ? 2 : 1 });
+      el("text", { x: x + 14, y: cy + 26, "class": "t bold" }, c[0]);
+      el("text", { x: x + 14, y: cy + 52, "class": c[2] ? "t bad" : "t" }, c[1]);
+    });
+    // DLQ topic
+    var dy = 360;
+    el("rect", { x: 30, y: dy, width: 840, height: 64, rx: 6, fill: s.dlq ? "#fdf0ef" : "#ffffff", stroke: s.bad || s.dlq ? "#b3261e" : "#dadde1", "stroke-width": s.dlq ? 2 : 1 });
+    el("text", { x: 44, y: dy + 26, "class": "t bold" }, "DLQ topic dlq.jobs");
+    el("text", { x: 44, y: dy + 50, "class": s.dlq ? "t" : "t small" }, s.dlq || "empty");
+    // Legend
+    var ly = 470, keys = ["av", "aq", "ac", "ag", "ar"];
+    for (var k = 0; k < keys.length; k++) {
+      var lx = 30 + k * 172, stl = STYLE[keys[k]];
+      el("rect", { x: lx, y: ly, width: 22, height: 18, rx: 3, fill: stl.fill, stroke: stl.stroke, "stroke-width": 2 });
+      el("text", { x: lx + 30, y: ly + 14, "class": "t small" }, stl.label);
+    }
+    el("line", { x1: 30, y1: 520, x2: 60, y2: 520, stroke: "#1d6b85", "stroke-width": 3, "stroke-dasharray": "8 5" });
+    el("text", { x: 68, y: 525, "class": "t small" }, "SPSO: first offset that is not final");
+    el("line", { x1: 400, y1: 520, x2: 430, y2: 520, stroke: "#b26a00", "stroke-width": 3, "stroke-dasharray": "3 4" });
+    el("text", { x: 438, y: 525, "class": "t small" }, "SPEO: last offset in flight");
+    el("text", { x: 30, y: 548, "class": "t small" }, "count = delivery count. Final states: Acknowledged and Archived.");
+  }
+
+  var i = 0;
+  var back = document.getElementById("back"), next = document.getElementById("next");
+  var cap = document.getElementById("caption"), count = document.getElementById("count");
+  function show() {
+    draw(steps[i]);
+    cap.innerHTML = steps[i].text;
+    count.textContent = "Step " + (i + 1) + " of " + steps.length;
+    back.disabled = i === 0;
+    next.disabled = i === steps.length - 1;
+  }
+  back.addEventListener("click", function () { if (i > 0) { i--; show(); } });
+  next.addEventListener("click", function () { if (i < steps.length - 1) { i++; show(); } });
+  document.addEventListener("keydown", function (e) {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.target.closest && e.target.closest("input, textarea, select, [contenteditable]")) return;
+    if (e.key === "ArrowRight") { e.preventDefault(); next.click(); }
+    if (e.key === "ArrowLeft") { e.preventDefault(); back.click(); }
+  });
+  narrow.addEventListener("change", show);
+  show();
+})();
+</script>
+</body>
+</html>

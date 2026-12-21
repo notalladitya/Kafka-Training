@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inside the Kafka producer: from send() to the acknowledgement</title>
+<link rel="icon" href="../favicon.svg">
+<script>
+  // Follow the theme that the reader chose on the course site, if any.
+  try { var t = localStorage.getItem("theme"); if (t === "dark" || t === "light") document.documentElement.setAttribute("data-theme", t); } catch (e) {}
+</script>
+<style>
+  :root { --bg:#ffffff; --fg:#1c1e21; --muted:#525860; --card:#f5f6f7; --border:#dadde1; --accent:#1d6b85; --accent-fg:#ffffff; --link:#1d6b85; --focus:#1d6b85; --btn2:#ebedf0; --btn2fg:#1c1e21; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg:#1b1b1d; --fg:#e3e3e3; --muted:#b4b8be; --card:#242526; --border:#444950; --accent:#5cc0dc; --accent-fg:#1b1b1d; --link:#5cc0dc; --focus:#5cc0dc; --btn2:#303846; --btn2fg:#e3e3e3; }
+  }
+  :root[data-theme="dark"] { --bg:#1b1b1d; --fg:#e3e3e3; --muted:#b4b8be; --card:#242526; --border:#444950; --accent:#5cc0dc; --accent-fg:#1b1b1d; --link:#5cc0dc; --focus:#5cc0dc; --btn2:#303846; --btn2fg:#e3e3e3; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width:960px; margin:0 auto; padding:16px; overflow-wrap:break-word; }
+  #caption code, li code, p code { overflow-wrap:anywhere; }
+  .back-link { display:inline-block; font-size:0.875rem; margin:4px 0 8px; }
+  h1 { font-size:1.5rem; margin:0.2em 0 0.4em; }
+  h2 { font-size:1.15rem; margin:1.4em 0 0.4em; }
+  p, li { max-width:72ch; }
+  .muted { color:var(--muted); font-size:0.9rem; }
+  svg { box-sizing:border-box; width:100%; height:auto; display:block; border:1px solid var(--border); border-radius:8px; }
+  #status { min-height:3em; margin-top:8px; font-size:0.92rem; overflow-wrap:anywhere; }
+  #status strong { color:var(--accent); }
+  @media (max-width:760px) { svg { max-width:460px; margin:auto; } }
+  .controls { display:flex; gap:8px; align-items:center; margin:12px 0 4px; flex-wrap:wrap; }
+  button { border:0; border-radius:6px; padding:8px 18px; font:600 1rem system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; cursor:pointer; }
+  #next { background:var(--accent); color:var(--accent-fg); }
+  #back { background:var(--btn2); color:var(--btn2fg); }
+  #count { color:var(--accent); font-weight:600; }
+  button:disabled { opacity:0.45; cursor:default; }
+  .keys { margin-left:auto; }
+  :focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+  #caption { background:var(--card); border:1px solid var(--border); border-left:3px solid var(--accent); border-radius:6px; padding:12px 14px; min-height:7.5em; }
+  table { border-collapse:collapse; margin:8px 0; font-size:0.95rem; display:block; overflow-x:auto; max-width:100%; }
+  th, td { border:1px solid var(--border); padding:4px 10px; text-align:left; }
+  th { background:var(--card); }
+  @media (max-width:480px) { table { font-size:0.85rem; } th, td { padding:4px 6px; } td code { word-break:break-all; } }
+  code { font-family: ui-monospace, Consolas, monospace; font-size:0.92em; }
+  a { color:var(--link); }
+  @media (prefers-reduced-motion: reduce) { * { transition:none !important; animation:none !important; } }
+  /* SVG: the SVG keeps its white background in both themes. */
+  .t { font:14px system-ui, sans-serif; fill:#1c1e21; }
+  .t.small { font-size:12px; fill:#4a4f57; }
+  .t.bold { font-weight:700; }
+  .t.on { fill:#1d6b85; font-weight:700; }
+  .t.bad { fill:#b3261e; font-weight:700; }
+</style>
+</head>
+<body>
+<main>
+  <a class="back-link" href="../k2-1">Back to the course</a>
+  <h1>Inside the Kafka producer: from <code>send()</code> to the acknowledgement</h1>
+  <p>Follow record <b>R</b> through a Java producer with Kafka 4.4 defaults. Broker 1 leads partitions 0 and 2 of <code>orders</code>. Broker 2 leads partition 1. Blue highlights the active parts. Each box in a queue shows one batch and how much space it uses.</p>
+
+  <svg id="diagram" viewBox="0 0 900 380" role="img" aria-labelledby="svgTitle">
+    <rect x="0" y="0" width="100%" height="100%" fill="#ffffff"/>
+    <title id="svgTitle">Producer queues and requests in flight</title>
+    <g id="dyn"></g>
+  </svg>
+
+  <div id="status"></div>
+  <div class="controls">
+    <button id="back" type="button">Back</button>
+    <button id="next" type="button">Next</button>
+    <span class="muted" id="count"></span>
+    <span class="muted keys">You can also use the left and right arrow keys.</span>
+  </div>
+  <div id="caption" aria-live="polite"></div>
+
+  <h2>The rules in the diagram</h2>
+  <ul>
+    <li>The calling thread prepares the record. The accumulator keeps one queue of batches per partition. An orange bar shows a partial batch, a blue bar shows a full batch and a dashed outline shows an empty slot.</li>
+    <li>A full batch or the end of the linger wait can make a broker ready. A thread waiting for buffer space, a flush or a close can also trigger a send. A retry must still respect its backoff, the delay between attempts.</li>
+    <li>The sender can take one eligible batch per partition for the same broker, subject to the request size limit. It can include a partial batch before its linger wait ends.</li>
+    <li>Each batch has one delivery deadline. Records that join it later have less time left. The sender handles callbacks for broker replies. Some errors before buffering trigger a callback on the calling thread.</li>
+  </ul>
+  <table>
+    <tr><th>Setting</th><th>What it limits</th><th>Default in Kafka 4.4</th></tr>
+    <tr><td><code>batch.size</code></td><td>target bytes per partition batch</td><td>16384 (16 KiB)</td></tr>
+    <tr><td><code>linger.ms</code></td><td>time a batch waits for more records</td><td>5 (0 before Kafka 4.0)</td></tr>
+    <tr><td><code>buffer.memory</code></td><td>memory for all unsent batches</td><td>33554432 (32 MiB)</td></tr>
+    <tr><td><code>max.block.ms</code></td><td>combined wait for metadata and buffer space</td><td>60000 (1 min)</td></tr>
+    <tr><td><code>max.request.size</code></td><td>request size in bytes</td><td>1048576 (1 MiB)</td></tr>
+    <tr><td><code>max.in.flight.requests.per.connection</code></td><td>requests with no reply, for each broker</td><td>5</td></tr>
+    <tr><td><code>request.timeout.ms</code></td><td>wait for one reply</td><td>30000 (30 s)</td></tr>
+    <tr><td><code>retry.backoff.ms</code>, <code>retry.backoff.max.ms</code></td><td>initial and maximum retry delay in ms</td><td>100, 1000</td></tr>
+    <tr><td><code>delivery.timeout.ms</code></td><td>batch lifetime including retries</td><td>120000 (2 min)</td></tr>
+    <tr><td><code>acks</code></td><td>replicas that must have the record before the reply</td><td><code>all</code></td></tr>
+  </table>
+  <p class="muted">Topic K1.2 covers replication. Topic K2.2 explains idempotence and transactions. Other clients can use different defaults.</p>
+  <p class="muted">See the Apache Kafka 4.4 <a href="https://kafka.apache.org/44/configuration/producer-configs/">Producer configs</a> and the <a href="https://kafka.apache.org/44/javadoc/org/apache/kafka/clients/producer/KafkaProducer.html">KafkaProducer Javadoc</a>. Follow the code in <a href="https://github.com/apache/kafka/blob/4.4.0/clients/src/main/java/org/apache/kafka/clients/producer/KafkaProducer.java"><code>KafkaProducer.java</code></a> (<code>doSend</code>), <a href="https://github.com/apache/kafka/blob/4.4.0/clients/src/main/java/org/apache/kafka/clients/producer/internals/RecordAccumulator.java"><code>RecordAccumulator.java</code></a> (<code>append</code>, <code>ready</code>, <code>drain</code>), <a href="https://github.com/apache/kafka/blob/4.4.0/clients/src/main/java/org/apache/kafka/clients/producer/internals/ProducerBatch.java"><code>ProducerBatch.java</code></a> and <a href="https://github.com/apache/kafka/blob/4.4.0/clients/src/main/java/org/apache/kafka/clients/producer/internals/Sender.java"><code>Sender.java</code></a>. Checked on 2026-12-21.</p>
+</main>
+
+<script>
+(function () {
+  // Each step: active parts, batches per partition [fill 0..1, label], in-flight per broker, record state, timer note.
+  var steps = [
+    { on:["send"], acc:[[],[],[]], inflight:[0,0], rec:"R has key \"c6\" and a 300-byte value", timer:"",
+      text:"<b>Call <code>send()</code>.</b> The application calls <code>producer.send(record, callback)</code>. The calling thread prepares the record. Many application threads can share one producer." },
+    { on:["inter","meta"], acc:[[],[],[]], inflight:[0,0], rec:"R needs metadata for orders", timer:"max.block.ms = 60 s",
+      text:"<b>Interceptors and metadata.</b> Optional interceptors can change the record. The producer needs topic metadata, including the partition count. If its cache lacks that information, it waits. A metadata timeout triggers the callback here and returns a failed future." },
+    { on:["ser","part"], acc:[[],[],[]], inflight:[0,0], rec:"R goes to partition 1", timer:"",
+      text:"<b>Serialize and select.</b> Serializers convert the key and value to bytes. The default partitioner hashes the UTF-8 bytes of <code>c6</code> with Murmur2. It clears the sign bit and calculates <code>978391183 % 3 = 1</code>. Without a key, the accumulator would choose a sticky partition." },
+    { on:["append","q1"], acc:[[],[[0.02,"R"]],[]], inflight:[0,0], rec:"R starts a new batch for orders-1", timer:"linger.ms = 5 ms",
+      text:"<b>Append.</b> The accumulator opens a batch for partition 1. The linger wait and delivery deadline start with this batch. The producer appends R and returns a <code>Future</code>. The application can now send more records without waiting for a broker reply." },
+    { on:["q0","q1","q2","pool"], acc:[[[1,"full"]],[[1,"R"]],[[0.45,""]]], inflight:[0,0], rec:"The batch with R fills before 5 ms", timer:"",
+      text:"<b>Fill the queues.</b> Other calls fill batches for partitions 0 and 1. The batch for partition 2 still has space. All three share the buffer pool. If a new batch needs more memory than the pool has available, the caller may have to wait." },
+    { on:["sender","q0","q1","q2"], acc:[[],[],[]], inflight:[1,1], rec:"R travels to broker 2", timer:"request.timeout.ms = 30 s",
+      text:"<b>Drain the queues.</b> The sender builds one request per ready broker. Broker 1 gets the full batch for partition 0 and the partial batch for partition 2. Partition 2 goes early because it shares a leader with partition 0. Broker 2 gets the batch for partition 1." },
+    { on:["b2"], acc:[[],[],[]], inflight:[1,1], rec:"Broker 2 appends R", timer:"",
+      text:"<b>Wait for replication.</b> Broker 2 appends the batch to its log. With <code>acks=all</code>, it waits for all in-sync replicas to have the batch before it reports success. With <code>acks=1</code>, the local append would suffice. With <code>acks=0</code>, the producer would skip the wait for a reply." },
+    { on:["b2","sender","cb"], acc:[[],[],[]], inflight:[1,0], rec:"R succeeds at partition 1, offset 41", timer:"",
+      text:"<b>Reply and callback.</b> Suppose the broker returns base offset 41. R came first in its batch, so its offset is 41. The sender runs the callbacks for the batch in order and then releases callers waiting on the futures. A slow callback can delay other requests." },
+    { on:["b1","sender","q0"], acc:[[[1,"retry"]],[],[]], inflight:[0,0], rec:"Partition 0 returns to the queue", timer:"retry.backoff.ms = 100 ms", bad:true,
+      text:"<b>Retry another batch.</b> Broker 1 reports success for partition 2 and <code>REQUEST_TIMED_OUT</code> for partition 0. The sender puts the failed batch back at the front of its queue. It waits before trying again. The delay starts near 100 ms and grows up to 1 s." },
+    { on:["sender","cb"], acc:[[],[],[]], inflight:[0,0], rec:"The batch for partition 0 expires", timer:"delivery.timeout.ms = 120 s", bad:true,
+      text:"<b>Reach the deadline.</b> Suppose the producer loses contact with broker 1 and cannot deliver the batch in time. At expiry, the sender reports <code>TimeoutException</code> to the callbacks. The 120 seconds run from batch creation. The first attempt might have succeeded, so a new application send can duplicate a record." },
+    { on:["send","sender"], acc:[[],[],[]], inflight:[0,0], rec:"The application closes the producer", timer:"",
+      text:"<b>Flush and close.</b> All sends now have a result, including the failure. If batches were still pending, <code>flush()</code> would make them ready and wait for earlier sends to finish. The application calls <code>close()</code> to finish pending work and stop the sender. Check individual results for failures." }
+  ];
+
+  var NS = "http://www.w3.org/2000/svg";
+  var dyn = document.getElementById("dyn");
+  var ACC = "#1d6b85", ACCL = "#cfe3ea", GREY = "#c3c7cd", BAD = "#b3261e";
+
+  function el(name, attrs, text) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (text !== undefined) e.textContent = text;
+    dyn.appendChild(e);
+    return e;
+  }
+  function box(id, x, y, w, h, label, s, sub) {
+    var on = s.on.indexOf(id) >= 0;
+    el("rect", { x:x, y:y, width:w, height:h, rx:6, fill: on ? ACCL : "#ffffff", stroke: on ? (s.bad && id !== "send" ? BAD : ACC) : GREY, "stroke-width": on ? 2.5 : 1.2 });
+    el("text", { x:x + 10, y:y + (sub ? 20 : h / 2 + 5), "class": on ? "t on" : "t" }, label);
+    if (sub) el("text", { x:x + 10, y:y + 38, "class":"t small" }, sub);
+  }
+  function arrow(x1, y1, x2, y2) {
+    el("line", { x1:x1, y1:y1, x2:x2, y2:y2, stroke:"#8a9099", "stroke-width":1.5, "marker-end":"url(#ah)" });
+  }
+
+  function draw(s) {
+    while (dyn.firstChild) dyn.removeChild(dyn.firstChild);
+    var defs = el("defs", {});
+    var m = document.createElementNS(NS, "marker");
+    m.setAttribute("id", "ah"); m.setAttribute("markerWidth", "8"); m.setAttribute("markerHeight", "8");
+    m.setAttribute("refX", "7"); m.setAttribute("refY", "4"); m.setAttribute("orient", "auto");
+    var p = document.createElementNS(NS, "path"); p.setAttribute("d", "M0,0 L8,4 L0,8 z"); p.setAttribute("fill", "#8a9099");
+    m.appendChild(p); defs.appendChild(m);
+
+    var compact = smallScreen.matches;
+    var svg = document.getElementById("diagram");
+    svg.setAttribute("viewBox", compact ? "0 0 360 420" : "0 0 900 380");
+    document.getElementById("svgTitle").textContent = s.rec + ". Requests in flight by broker: " + s.inflight.join(", ");
+    var status = document.getElementById("status");
+    status.textContent = s.rec;
+    if (s.timer) {
+      var timer = document.createElement("strong");
+      timer.textContent = s.timer;
+      status.appendChild(document.createElement("br"));
+      status.appendChild(timer);
+    }
+
+    el("text", { x:compact ? 10 : 20, y:24, "class":"t bold" }, "Application thread");
+    var stages = [["send","send()"], ["inter","Interceptors"], ["meta","Metadata"], ["ser","Serializers"], ["part","Partitioner"], ["append","Append to batch"]];
+    stages.forEach(function (stage, index) {
+      if (compact) {
+        box(stage[0], 10 + (index % 2) * 174, 34 + Math.floor(index / 2) * 34, 166, 28, (index + 1) + ". " + stage[1], s);
+      } else {
+        box(stage[0], 20, 45 + index * 50, 200, 38, stage[1], s);
+        if (index) arrow(120, 33 + index * 50, 120, 44 + index * 50);
+      }
+    });
+
+    el("text", { x:compact ? 10 : 255, y:compact ? 156 : 24, "class":"t bold" }, "Record accumulator");
+    for (var q = 0; q < 3; q++) {
+      var y = compact ? 166 + q * 34 : 48 + q * 90;
+      var on = s.on.indexOf("q" + q) >= 0;
+      var leader = q === 1 ? 2 : 1;
+      el("text", { x:compact ? 10 : 255, y:y + (compact ? 19 : 14), "class": on ? "t on" : "t" }, "orders-" + q);
+      el("text", { x:compact ? 80 : 332, y:y + (compact ? 19 : 14), "class":"t small" }, "broker " + leader);
+      for (var b = 0; b < 3; b++) {
+        var bx = compact ? 144 + b * 70 : 255 + b * 95;
+        var by = compact ? y : y + 24;
+        var w = compact ? 65 : 85, h = compact ? 28 : 40;
+        var batch = s.acc[q][b];
+        el("rect", { x:bx, y:by, width:w, height:h, rx:4, fill:"#ffffff", stroke: batch ? (on ? ACC : "#6b7280") : GREY, "stroke-width": batch ? 2 : 1, "stroke-dasharray": batch ? "" : "4 4" });
+        if (batch) {
+          el("rect", { x:bx + 2, y:by + 2, width:Math.max(2, (w - 4) * batch[0]), height:h - 4, rx:3, fill: batch[0] >= 1 ? "#9cc7d6" : "#fde3c4" });
+          el("text", { x:bx + w / 2, y:by + h / 2 + 5, "text-anchor":"middle", "class":"t" }, batch[1] || "batch");
+        }
+      }
+    }
+    box("pool", compact ? 10 : 255, compact ? 269 : 317, compact ? 340 : 275, 30, "buffer.memory shared pool (32 MiB)", s);
+
+    if (compact) {
+      box("sender", 10, 313, 166, 30, "Sender thread", s);
+      box("cb", 184, 313, 166, 30, "Callback", s);
+      arrow(93, 343, 93, 358);
+      arrow(155, 343, 200, 358);
+    } else {
+      arrow(220, 314, 249, 182);
+      box("sender", 570, 120, 135, 70, "Sender thread", s, "groups batches");
+      box("cb", 570, 270, 135, 50, "Callback", s, "on reply or expiry");
+      arrow(535, 158, 567, 158);
+      arrow(705, 145, 732, 110);
+      arrow(705, 170, 732, 245);
+    }
+
+    s.inflight.forEach(function (count, index) {
+      var x = compact ? 10 + index * 174 : 735;
+      var y = compact ? 360 : 60 + index * 150;
+      box("b" + (index + 1), x, y, compact ? 166 : 150, compact ? 50 : 110, "Broker " + (index + 1), s,
+          compact ? count + " / 5 in flight" : (index ? "partition 1" : "partitions 0 and 2"));
+      if (!compact) el("text", { x:x + 10, y:y + 70, "class":"t small" }, "In flight: " + count + " / 5");
+    });
+  }
+
+  var smallScreen = window.matchMedia("(max-width:760px)");
+  smallScreen.addEventListener("change", function () { draw(steps[i]); });
+  var i = 0;
+  var back = document.getElementById("back"), next = document.getElementById("next");
+  var cap = document.getElementById("caption"), count = document.getElementById("count");
+  function show() {
+    draw(steps[i]);
+    cap.innerHTML = steps[i].text;
+    count.textContent = "Step " + (i + 1) + " of " + steps.length;
+    back.disabled = i === 0;
+    next.disabled = i === steps.length - 1;
+  }
+  back.addEventListener("click", function () { if (i > 0) { i--; show(); } });
+  next.addEventListener("click", function () { if (i < steps.length - 1) { i++; show(); } });
+  document.addEventListener("keydown", function (e) {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.target.closest && e.target.closest("input, textarea, select, [contenteditable]")) return;
+    if (e.key === "ArrowRight") { e.preventDefault(); next.click(); }
+    if (e.key === "ArrowLeft") { e.preventDefault(); back.click(); }
+  });
+  show();
+})();
+</script>
+</body>
+</html>

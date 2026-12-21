@@ -20,6 +20,8 @@ ROOT = Path(__file__).resolve().parents[1]
 TYPES = "docs tutorial article video course book reference repo talk interactive".split()
 VISUALS = ["", "diagram", "interactive", "video"]
 LEVELS = ["basic", "moderate", "expert", "more", "notRecommended"]
+# Hosts that answer scripts with a bot check (HTTP 403) but open in a browser. A 403 there is a warning.
+BOT_CHECK_HOSTS = {"developers.redhat.com", "forum.confluent.io"}
 SLUG = r"[a-z0-9-]+"
 CODE = re.compile(r"^\s*?(~~~+|```+)[^\n]*\n.*?^\s*?\1\s*$|(`+)[^`]*?\2", re.M | re.S)
 MARKDOWN_LINK = re.compile(r"!?\[([^\]]*)\]\((?:[^()\n]|\([^()\n]*\))*\)")
@@ -286,7 +288,8 @@ class Checker:
                         if ok:
                             print(f"{ident} {field}: {url} -> {result}")
                         else:
-                            self.report(ident, field, f"{url} -> {result}", url in self.excluded_urls)
+                            bot = " 403 " in result and urlsplit(url).hostname in BOT_CHECK_HOSTS
+                            self.report(ident, field, f"{url} -> {result}" + (" (bot check; opens in a browser)" if bot else ""), url in self.excluded_urls or bot)
         if args.update_lock and not self.errors:
             args.lock.write_text("".join(f"{i}\n" for i in sorted(self.ids)), encoding="utf-8", newline="\n")
 
