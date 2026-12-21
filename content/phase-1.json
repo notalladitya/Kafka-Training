@@ -1,0 +1,2289 @@
+{
+  "id": "k1",
+  "title": "Phase 1: Foundations",
+  "topics": [
+    {
+      "id": "k1.0",
+      "title": "What Kafka is",
+      "before": [],
+      "plain": "Kafka is like a shared diary that many writers add lines to and that nobody can erase early. Each reader keeps a bookmark, reads at its own speed and can go back to an older page. Kafka keeps this diary on many servers, so it is fast and it survives the loss of one server.",
+      "subtopics": [
+        {
+          "id": "k1.0.sub.commit-log",
+          "label": "The commit log idea",
+          "details": "A log is an append-only, totally ordered sequence of records. Append-only means that a writer only adds records at the end. It does not change or remove old records. Totally ordered means that each record has one fixed place before or after every other record. Each record gets a number, the **offset**, that shows its position in the log.\n\nDatabases use the same idea internally: a commit log (or write-ahead log) records each change before the database applies it. Two copies that start from the same state and apply the same log in the same order reach the same state. Kafka makes this log the main product: applications write records to it and read records from it over the network."
+        },
+        {
+          "id": "k1.0.sub.events",
+          "label": "Events and event streaming",
+          "details": "An **event** is a record of a fact: \"something happened\", for example a payment or a page view. The Kafka docs also use the words record and message for an event. An event has a key, a value, a timestamp and optional headers (extra metadata).\n\n**Event streaming** means that you capture events when they happen and store them durably. You process them in real time or later, and you send them to other systems. Kafka stores events in **topics**, named streams such as `payments`. Kafka splits each topic into **partitions**, and it keeps the order of events inside each partition. Topic K1.1 covers partitions in detail."
+        },
+        {
+          "id": "k1.0.sub.roles",
+          "label": "Producers, consumers and brokers",
+          "details": "- **Producer:** a client application that writes events to topics.\n- **Consumer:** a client application that reads events from topics.\n- **Broker:** a Kafka server that stores partitions on its disks and serves producers and consumers.\n- **Controller:** a Kafka server that manages the cluster metadata. In Kafka 4, the controllers use KRaft (Kafka Raft), a consensus protocol inside Kafka.\n\nProducers and consumers do not know about each other. A producer never waits for a consumer. Kafka copies each partition to several brokers (replication), so the data survives a broker failure. Topic K1.2 covers brokers, replication and KRaft."
+        },
+        {
+          "id": "k1.0.sub.pull-replay",
+          "label": "Pull-based consumption and replay",
+          "details": "Kafka consumers **pull** data: each consumer asks the broker for records after its current offset. Thus a slow consumer falls behind and catches up later, and the broker does not flood it. Pull also lets the broker send large batches.\n\nKafka does not delete an event when a consumer reads it. A topic setting, such as `retention.ms` (default 7 days), controls how long Kafka keeps events. The position of a consumer in a partition is one number, the offset of the next record. A consumer can move this offset back and read old events again. This is **replay**."
+        },
+        {
+          "id": "k1.0.sub.use-cases",
+          "label": "Main use cases",
+          "details": "- **Messaging:** decouple services, with high throughput and replication.\n- **Website activity tracking:** the original LinkedIn use case. Page views and searches go to topics, one topic for each activity type.\n- **Metrics:** collect operational statistics from many applications into central feeds.\n- **Log aggregation:** collect the logs of many servers as streams of events.\n- **Stream processing:** read raw topics, change or enrich the data, and write new topics.\n- **Event sourcing:** store each state change as an event in time order.\n- **CDC (change data capture):** copy each row change of a database into Kafka, for example with Debezium on Kafka Connect.\n\nPhase 6 uses these patterns in design questions."
+        },
+        {
+          "id": "k1.0.sub.vs-queue",
+          "label": "Kafka versus a message queue",
+          "details": "In a traditional queue, such as a RabbitMQ classic queue or Amazon SQS, the broker tracks each message. The message goes away after a consumer processes it. RabbitMQ deletes it after the consumer acknowledges it. An SQS consumer deletes the message itself after it processes it. Many workers can share one queue.\n\nIn Kafka, the log stays after a read, and each consumer group keeps its own offsets. A **consumer group** is a set of consumers that share the partitions of a topic. Each partition goes to one consumer of the group. Thus many groups can read the same data without copies, but the partition count limits the parallel consumers in one group.\n\nKafka 4.2 made **share groups** (KIP-932, \"Queues for Kafka\") production-ready. In a share group, many consumers can read one partition, and they acknowledge each record. Topic K2.6 covers share groups."
+        },
+        {
+          "id": "k1.0.sub.ecosystem",
+          "label": "The Kafka ecosystem",
+          "details": "- **Kafka Connect** (part of Apache Kafka): a framework and runtime that moves data between Kafka and other systems with ready-made connectors. Source connectors write into Kafka, and sink connectors read from Kafka.\n- **Kafka Streams** (part of Apache Kafka): a Java library for stream processing apps, with joins, aggregations and windows.\n- **Schema Registry:** a Confluent product, not part of Apache Kafka. It stores schemas (descriptions of the data format) and checks that changes stay compatible.\n- **Other tools:** Debezium for CDC, Apache Flink for stream processing, and MirrorMaker 2 for copies between clusters.\n\nPhases 3 and 4 cover these tools."
+        },
+        {
+          "id": "k1.0.sub.history",
+          "label": "History and governance",
+          "details": "- **LinkedIn:** Jay Kreps, Neha Narkhede and Jun Rao described Kafka in a paper at NetDB 2011. LinkedIn used it to collect activity and log data.\n- **Apache:** Kafka entered the Apache Incubator on 2011-07-04 and graduated on 2012-10-23. The Apache Software Foundation (ASF) owns the project and the trademark.\n- **KIPs:** each large change starts as a KIP (Kafka Improvement Proposal), a public design document that the community discusses and votes on.\n- **Kafka 4.0 (March 2025):** the first major release without Apache ZooKeeper. KRaft mode is the only mode.\n- **Kafka 4.4.0 (2026-10-22):** the current release. The project plans three releases each year, about one every 4 months.\n\nConfluent, a company that the creators of Kafka founded, sells Confluent Platform and Confluent Cloud. Its products are not Apache Kafka."
+        }
+      ],
+      "links": {
+        "basic": [
+          {
+            "id": "k1.0.link.kafka-intro",
+            "title": "Introduction",
+            "url": "https://kafka.apache.org/intro/",
+            "source": "Apache Kafka docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "diagram",
+            "about": "The official introduction. It defines event streaming, events, producers, consumers, brokers, topics, partitions and replication. One figure shows four partitions with two producers. It also lists the five core APIs, including Connect and Streams. It compares Kafka with traditional messaging in only one sentence: events stay after a read. It does not explain the pull model or offsets in detail.",
+            "covers": [
+              "Events and event streaming",
+              "Producers, consumers and brokers",
+              "Pull-based consumption and replay",
+              "The Kafka ecosystem"
+            ]
+          },
+          {
+            "id": "k1.0.link.confluent-kafka-101-intro",
+            "title": "What You'll Learn in This Apache Kafka® 101 Course",
+            "url": "https://developer.confluent.io/courses/apache-kafka/events/",
+            "source": "Confluent Developer",
+            "type": "course",
+            "date": "2025-05-13",
+            "visual": "video",
+            "about": "A 3-minute video lesson by Tim Berglund, with a transcript on the page. It explains the change from \"things\" in tables to events, and why Kafka processes events as they happen. The next lessons of the free course cover topics, partitions, brokers and replication. This lesson does not explain the log or its order. The course also promotes Confluent Cloud.",
+            "covers": [
+              "Events and event streaming"
+            ]
+          },
+          {
+            "id": "k1.0.link.gently-down-the-stream",
+            "title": "Gently Down the Stream",
+            "url": "https://www.gentlydownthe.stream/",
+            "source": "Mitch Seymour (Round Robin Publishing)",
+            "type": "book",
+            "date": "2021 (copyright on the book, checked 2026-12-21)",
+            "visual": "diagram",
+            "about": "An illustrated children's book about otters in a forest. It shows tight coupling, events, topics, persistence, producers, consumers, partitions, consumer groups and Kafka Connect, one picture per slide. Use the arrow keys to move through the slides. It has no technical detail, such as offsets, retention or replication.",
+            "covers": [
+              "Producers, consumers and brokers",
+              "Events and event streaming",
+              "The Kafka ecosystem"
+            ]
+          },
+          {
+            "id": "k1.0.link.kafka-uses",
+            "title": "Uses",
+            "url": "https://kafka.apache.org/uses/",
+            "source": "Apache Kafka docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "",
+            "about": "Short official descriptions of seven uses: messaging, website activity tracking, metrics, log aggregation, stream processing, event sourcing and commit log. It calls activity tracking the original use case, but it does not name LinkedIn. It does not mention CDC by name, it has no diagrams, and some comparisons (Scribe, Flume, Storm) are old.",
+            "covers": [
+              "Main use cases",
+              "The commit log idea"
+            ]
+          },
+          {
+            "id": "k1.0.link.bytebytego-use-cases",
+            "title": "Top 5 Kafka Use Cases",
+            "url": "https://bytebytego.com/guides/top-5-kafka-use-cases/",
+            "source": "ByteByteGo",
+            "type": "article",
+            "date": "no date on page (checked 2026-12-21)",
+            "visual": "diagram",
+            "about": "One large diagram with five flows: log analysis, data streaming for recommendations, monitoring and alerting, CDC, and system migration. Each flow shows the systems around Kafka, such as Elasticsearch and Flink. A short introduction says that Kafka keeps messages until they expire and that consumers pull at their own pace. The rest is a list, and it does not explain risks or alternatives.",
+            "covers": [
+              "Main use cases"
+            ]
+          },
+          {
+            "id": "k1.0.link.softwaremill-groups",
+            "title": "SoftwareMill Kafka Visualization",
+            "url": "https://softwaremill.com/kafka-visualisation/",
+            "source": "SoftwareMill",
+            "type": "interactive",
+            "date": "no date on page (checked 2026-12-21)",
+            "visual": "interactive",
+            "about": "A simulation in the browser. Run it once with a normal consumer group, and once with the group option \"Q1 (share)\", a share group. Add more consumers than partitions, and watch which consumers receive records. The help text explains the difference. It does not show record locks or acknowledgements.",
+            "covers": [
+              "Kafka versus a message queue"
+            ]
+          }
+        ],
+        "moderate": [
+          {
+            "id": "k1.0.link.kafka-design",
+            "title": "Design",
+            "url": "https://kafka.apache.org/44/design/design/",
+            "source": "Apache Kafka docs (4.4)",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "",
+            "about": "The design chapter of the docs. For this topic, read the sections about the motivation, the filesystem, push and pull, the consumer position and the share consumer. These sections explain why Kafka looks like a database log, why consumers pull, and how offsets replace per-message acknowledgements. The rest of the page is detail for later phases. These sections have no diagrams.",
+            "covers": [
+              "The commit log idea",
+              "Pull-based consumption and replay",
+              "Kafka versus a message queue"
+            ]
+          },
+          {
+            "id": "k1.0.link.rabbitmq-streams",
+            "title": "Streams and Superstreams (Partitioned Streams)",
+            "url": "https://www.rabbitmq.com/docs/streams",
+            "source": "RabbitMQ docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "",
+            "about": "Explains that RabbitMQ queues delete a message after consumption, and that RabbitMQ streams add an append-only log with replay. The use-case section is a clear statement of what a log gives that a queue does not. It is about RabbitMQ, so it does not explain Kafka consumer groups or partitions.",
+            "covers": [
+              "Kafka versus a message queue",
+              "Pull-based consumption and replay"
+            ]
+          },
+          {
+            "id": "k1.0.link.confluent-what-is-kafka",
+            "title": "What Is Apache Kafka? Architecture, Use Cases, and How It Works",
+            "url": "https://www.confluent.io/what-is-apache-kafka/",
+            "source": "Confluent",
+            "type": "article",
+            "date": "changed 2026-11-04",
+            "visual": "diagram",
+            "about": "A vendor overview with a history timeline (LinkedIn, open source, ASF), the architecture, use cases and a section that compares Kafka with message queues. It has one diagram and two embedded videos. It mixes Apache Kafka with Confluent products, such as Confluent Schema Registry, and it promotes Confluent Cloud. Read it for the overview, not for exact facts.",
+            "covers": [
+              "History and governance",
+              "Kafka versus a message queue",
+              "Main use cases",
+              "The Kafka ecosystem"
+            ]
+          },
+          {
+            "id": "k1.0.link.kafka-4-0-release",
+            "title": "Apache Kafka 4.0.0 Release Announcement",
+            "url": "https://kafka.apache.org/blog/2025/03/18/apache-kafka-4.0.0-release-announcement/",
+            "source": "Apache Kafka blog",
+            "type": "article",
+            "date": "2025-03-18",
+            "visual": "",
+            "about": "Announces the first major release without ZooKeeper, the new consumer rebalance protocol (KIP-848) and early access to Queues for Kafka (KIP-932). It also lists the new Java versions and the removed APIs. It is a list of changes, so it does not explain KRaft itself.",
+            "covers": [
+              "History and governance",
+              "Kafka versus a message queue"
+            ]
+          },
+          {
+            "id": "k1.0.link.kafka-4-2-release",
+            "title": "Apache Kafka 4.2.0 Release Announcement",
+            "url": "https://kafka.apache.org/blog/2026/02/17/apache-kafka-4.2.0-release-announcement/",
+            "source": "Apache Kafka blog",
+            "type": "article",
+            "date": "2026-02-17",
+            "visual": "",
+            "about": "States that Kafka Queues (share groups) are production-ready in 4.2, with new features such as the RENEW acknowledgement type and lag metrics. For this topic, read only the first paragraphs. It does not explain how share groups work.",
+            "covers": [
+              "Kafka versus a message queue",
+              "History and governance"
+            ]
+          },
+          {
+            "id": "k1.0.link.kip-process",
+            "title": "Kafka Improvement Proposals",
+            "url": "https://cwiki.apache.org/confluence/spaces/KAFKA/pages/50859233/Kafka+Improvement+Proposals",
+            "source": "Apache Kafka wiki",
+            "type": "reference",
+            "date": "current wiki (checked 2026-12-21)",
+            "visual": "",
+            "about": "Read the sections \"Purpose\" and \"Process\". They explain which changes need a KIP, and how the community discusses a KIP and votes on it. A vote stays open for at least 72 hours. The tables list each KIP with its state and its release. The page does not explain the history of Kafka at LinkedIn.",
+            "covers": [
+              "History and governance"
+            ]
+          },
+          {
+            "id": "k1.0.link.share-consumer-ga",
+            "title": "Queues for Apache Kafka® Is Here: Your Guide to Getting Started in Confluent",
+            "url": "https://www.confluent.io/blog/kafka-queue-semantics-share-consumer-ga/",
+            "source": "Confluent blog (Jonathan Lacefield)",
+            "type": "article",
+            "date": "2026-03-03",
+            "visual": "diagram",
+            "about": "Compares consumer groups with share groups (KIP-932). The broker locks each record that a share consumer fetches, by default for 30 seconds. The consumer then acknowledges, releases, rejects or renews the record. If the lock expires, other consumers can get the record. The setup steps target Confluent Cloud, not a local Apache Kafka cluster.",
+            "covers": [
+              "Kafka versus a message queue"
+            ]
+          }
+        ],
+        "expert": [
+          {
+            "id": "k1.0.link.the-log-archive",
+            "title": "The Log: What every software engineer should know about real-time data's unifying abstraction (archived copy)",
+            "url": "https://web.archive.org/web/20250105192530/https://engineering.linkedin.com/distributed-systems/log-what-every-software-engineer-should-know-about-real-time-datas-unifying",
+            "source": "Jay Kreps, LinkedIn Engineering (Internet Archive copy)",
+            "type": "article",
+            "date": "2013-12-16",
+            "visual": "diagram",
+            "about": "The classic long essay by a creator of Kafka. Part one defines the log and its role in databases and replication. Part two explains data integration through a central log, and parts three and four cover stream processing and system design. It is from 2013, so it does not cover KRaft, Kafka Connect or Kafka Streams as they are today. The original LinkedIn URL is dead.",
+            "covers": [
+              "The commit log idea",
+              "Main use cases",
+              "History and governance"
+            ]
+          },
+          {
+            "id": "k1.0.link.kafka-netdb-paper",
+            "title": "Kafka: a Distributed Messaging System for Log Processing",
+            "url": "https://notes.stephenholiday.com/Kafka.pdf",
+            "source": "Jay Kreps, Neha Narkhede, Jun Rao (NetDB 2011)",
+            "type": "article",
+            "date": "2011-06-12",
+            "visual": "diagram",
+            "about": "The original 7-page paper. It explains the pull model, offsets instead of per-message acknowledgements, rewind, and the use at LinkedIn. It compares throughput with ActiveMQ and RabbitMQ. It describes the 2011 design with ZooKeeper and no replication, so many details are out of date.",
+            "covers": [
+              "Pull-based consumption and replay",
+              "Kafka versus a message queue",
+              "History and governance",
+              "The commit log idea"
+            ]
+          },
+          {
+            "id": "k1.0.link.kip-500",
+            "title": "KIP-500: Replace ZooKeeper with a Self-Managed Metadata Quorum",
+            "url": "https://cwiki.apache.org/confluence/spaces/KAFKA/pages/123898922/KIP-500+Replace+ZooKeeper+with+a+Self-Managed+Metadata+Quorum",
+            "source": "Apache Kafka wiki (KIP)",
+            "type": "reference",
+            "date": "last changed 2020-07-09",
+            "visual": "diagram",
+            "about": "The KIP that started KRaft. It explains the problems of ZooKeeper for Kafka metadata and the plan for a controller quorum inside Kafka. It is also a good example of the KIP process. It is a design proposal from 2020, so it does not describe the final Kafka 4 setup or the migration steps.",
+            "covers": [
+              "History and governance",
+              "Producers, consumers and brokers"
+            ]
+          }
+        ],
+        "more": [
+          {
+            "id": "k1.0.link.kafka-4-4-release",
+            "title": "Apache Kafka 4.4.0 Release Announcement",
+            "url": "https://kafka.apache.org/blog/2026/10/22/apache-kafka-4.4.0-release-announcement/",
+            "source": "Apache Kafka blog",
+            "type": "article",
+            "date": "2026-10-22",
+            "visual": "",
+            "about": "The announcement of the current release: 25 KIPs and 963 commits since 4.3.0. Skim it to see how the project ships features through KIPs. It assumes that you know Kafka, so it does not explain basic ideas.",
+            "covers": [
+              "History and governance"
+            ]
+          },
+          {
+            "id": "k1.0.link.kafka-incubator",
+            "title": "Kafka Incubation Status",
+            "url": "https://incubator.apache.org/projects/kafka.html",
+            "source": "Apache Incubator",
+            "type": "reference",
+            "date": "current page (checked 2026-12-21)",
+            "visual": "",
+            "about": "The official record of the entry of Kafka into the Apache Incubator (2011-07-04) and its graduation (2012-10-23). It also has the first project description. It does not cover anything after 2012.",
+            "covers": [
+              "History and governance"
+            ]
+          },
+          {
+            "id": "k1.0.link.debezium-architecture",
+            "title": "Debezium Architecture",
+            "url": "https://debezium.io/documentation/reference/stable/architecture.html",
+            "source": "Debezium docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "diagram",
+            "about": "One diagram shows CDC: Debezium source connectors on Kafka Connect read database change logs, and sink connectors copy the topics to other systems. It also describes Debezium Server, which runs without Kafka. Phase 4 covers the details. It does not explain Kafka itself.",
+            "covers": [
+              "Main use cases",
+              "The Kafka ecosystem"
+            ]
+          },
+          {
+            "id": "k1.0.link.schema-registry-docs",
+            "title": "Schema Registry for Confluent Platform",
+            "url": "https://docs.confluent.io/platform/current/schema-registry/index.html",
+            "source": "Confluent docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "diagram",
+            "about": "The overview of Confluent Schema Registry: a central store for schemas, with compatibility checks and versions. It shows that Schema Registry is a Confluent product next to Kafka. It does not explain how Kafka stores or copies data. Phase 3 covers Schema Registry in depth, so read only the first screen now.",
+            "covers": [
+              "The Kafka ecosystem"
+            ]
+          },
+          {
+            "id": "k1.0.link.azure-event-hubs-kafka",
+            "title": "Apache Kafka Protocol Support in Azure Event Hubs",
+            "url": "https://learn.microsoft.com/en-us/azure/event-hubs/azure-event-hubs-apache-kafka-overview",
+            "source": "Microsoft Learn",
+            "type": "docs",
+            "date": "2026-02-05",
+            "visual": "",
+            "about": "Shows a managed service that speaks the Kafka protocol, with a table that maps Kafka words to Event Hubs words. It lists the Kafka features that only some tiers support. Its section about queues is out of date: it says that Kafka has no competing-consumer queue, but Kafka 4.2 added share groups.",
+            "covers": [
+              "Kafka versus a message queue"
+            ]
+          },
+          {
+            "id": "k1.0.link.linkedin-benchmark-2014",
+            "title": "Benchmarking Apache Kafka: 2 Million Writes Per Second (On Three Cheap Machines)",
+            "url": "https://engineering.linkedin.com/kafka/benchmarking-apache-kafka-2-million-writes-second-three-cheap-machines",
+            "source": "LinkedIn Engineering (Jay Kreps)",
+            "type": "article",
+            "date": "2014-04-27",
+            "visual": "",
+            "about": "A lab benchmark of Kafka near version 0.8.1, with mostly default settings. Three borrowed Hadoop machines ran the brokers, and three more machines ran the clients. Three producers with 3 replicas wrote 2,024,032 records per second (193.0 MB/sec) of 100-byte records. The post credits linear disk I/O and batching together. It is not a production change, and its numbers are not a guide for modern hardware or Kafka 4.",
+            "covers": [
+              "The commit log idea"
+            ]
+          },
+          {
+            "id": "k1.0.link.time-based-release-plan",
+            "title": "Time Based Release Plan",
+            "url": "https://cwiki.apache.org/confluence/spaces/KAFKA/pages/65867320/Time+Based+Release+Plan",
+            "source": "Apache Kafka wiki",
+            "type": "reference",
+            "date": "last changed 2026-11-23",
+            "visual": "",
+            "about": "The release policy of the project. It sets the goal of three releases each year, about one every 4 months. The release manager cuts the release branch a month before the release date. The page also plans rolling upgrades from each of the last three releases. It does not list the real release dates.",
+            "covers": [
+              "History and governance"
+            ]
+          }
+        ],
+        "notRecommended": [
+          {
+            "id": "k1.0.link.the-log-original",
+            "title": "The Log: What every software engineer should know about real-time data's unifying abstraction",
+            "url": "https://engineering.linkedin.com/distributed-systems/log-what-every-software-engineer-should-know-about-real-time-datas-unifying",
+            "source": "LinkedIn Engineering",
+            "type": "article",
+            "date": "2013-12-16",
+            "visual": "diagram",
+            "about": "The original location of the essay by Jay Kreps. The URL now shows only a \"page not found\" message, with no article text.",
+            "covers": [
+              "The commit log idea"
+            ],
+            "reason": "The URL returns HTTP 404 (checked 2026-12-21). Use the archived copy in the expert level."
+          },
+          {
+            "id": "k1.0.link.aws-rabbitmq-vs-kafka",
+            "title": "What's the Difference Between Kafka and RabbitMQ?",
+            "url": "https://aws.amazon.com/compare/the-difference-between-rabbitmq-and-kafka/",
+            "source": "AWS",
+            "type": "article",
+            "date": "no date on page (checked 2026-12-21)",
+            "visual": "",
+            "about": "A vendor comparison of Kafka and RabbitMQ: push and pull, retention, priority, performance and protocols, with a summary table. It does not cover RabbitMQ streams or Kafka share groups.",
+            "covers": [
+              "Kafka versus a message queue"
+            ],
+            "reason": "It does not mention RabbitMQ streams or Kafka share groups, so its picture of both products is old. It also calls the move to KRaft recent. It says that KRaft chooses the \"leading partition\", which mixes up the partition choice and the leader election."
+          }
+        ]
+      },
+      "blogs": [],
+      "choose": {
+        "when": [
+          {
+            "text": "Many independent systems must read the same stream of events.",
+            "why": "Each consumer group reads the same log with its own offsets. A new reader adds no copy of the data and no change for the producers."
+          },
+          {
+            "text": "You must keep events for some time and replay them, for example to fix a bug or to fill a new database.",
+            "why": "Kafka keeps events until the retention time ends, not until a consumer reads them. A consumer can move its offset back and read again."
+          },
+          {
+            "text": "You need high throughput of small events with durable storage and replication.",
+            "why": "Kafka writes in batches with linear disk I/O. A 2014 LinkedIn benchmark reached about 2 million writes per second on three cheap machines."
+          },
+          {
+            "text": "You build data pipelines: CDC, log collection, or stream processing between many systems.",
+            "why": "Kafka Connect moves data in and out with ready-made connectors, and Kafka Streams or Flink process the topics."
+          },
+          {
+            "text": "You need ordered processing for each key, such as each customer or each device, at a large scale.",
+            "why": "Kafka keeps the order inside a partition, and the same key always goes to the same partition. More partitions give more parallel work."
+          }
+        ],
+        "avoid": [
+          {
+            "text": "You have a small volume and one application that needs a simple job queue.",
+            "why": "A database table or Redis gives the same result with fewer parts. A Kafka cluster needs brokers, controllers and monitoring."
+          },
+          {
+            "text": "You need rich broker-side routing, message priorities or per-message delays.",
+            "why": "Kafka has no routing rules in the broker and no message priority. RabbitMQ exchanges and priority queues give routing and priorities. Amazon SQS can delay single messages."
+          },
+          {
+            "text": "Your team cannot operate a distributed system, and you cannot use a managed service.",
+            "why": "You must plan partitions, replication, disks, upgrades and consumer lag. Wrong settings can lose data or stop consumers."
+          },
+          {
+            "text": "A caller needs a synchronous answer, as in a request and a reply.",
+            "why": "Kafka decouples producers from consumers, and consumers read when they poll. An HTTP or gRPC call is simpler for a direct reply."
+          }
+        ],
+        "alternatives": [
+          {
+            "option": "**Apache Kafka** (the subject of this course)",
+            "chooseWhen": "You need a durable, replayable, partitioned log for high volume, with a large ecosystem of clients and connectors.",
+            "avoidWhen": "The volume is small, or you need queue features such as routing and priorities more than a log."
+          },
+          {
+            "option": "**RabbitMQ**",
+            "chooseWhen": "You need task queues with per-message acknowledgements, flexible routing with exchanges, or protocols such as AMQP and MQTT.",
+            "avoidWhen": "Replay of old data is central. Classic and quorum queues delete a message after consumption. RabbitMQ streams add a log, but the Kafka ecosystem is larger."
+          },
+          {
+            "option": "**Apache Pulsar**",
+            "chooseWhen": "You want streams and queues in one system, with storage in Apache BookKeeper separate from the brokers. Shared subscriptions give queue semantics.",
+            "avoidWhen": "You want fewer moving parts. A Pulsar cluster runs brokers, BookKeeper storage nodes and a metadata store."
+          },
+          {
+            "option": "**Redpanda**",
+            "chooseWhen": "You want a Kafka API server written in C++, with no JVM, and with Raft built into every partition.",
+            "avoidWhen": "You need an open-source licence. The Redpanda Community Edition License is free only up to 50 cores and forbids a competing commercial service."
+          },
+          {
+            "option": "**Managed Kafka: Amazon MSK or Confluent Cloud**",
+            "chooseWhen": "You want real Kafka APIs and tools, and you do not want to run brokers yourself.",
+            "avoidWhen": "The monthly cost is higher than your own operations cost, or you need a Kafka version or setting that the provider does not offer."
+          },
+          {
+            "option": "**Cloud streams: Amazon Kinesis Data Streams, Azure Event Hubs, Google Pub/Sub**",
+            "chooseWhen": "You work in one cloud and want a fully managed stream. Event Hubs also accepts Kafka clients.",
+            "avoidWhen": "You need long retention or full Kafka features. Kinesis keeps data 24 hours by default and 365 days at most. Event Hubs supports some Kafka features only in some tiers."
+          },
+          {
+            "option": "**Amazon SQS and SNS**",
+            "chooseWhen": "You need a simple managed queue (SQS) or push fan-out to many endpoints (SNS), with no servers to run.",
+            "avoidWhen": "You need replay. In SQS, the consumer deletes a message after it processes it. SNS pushes messages to subscribers without a log."
+          },
+          {
+            "option": "**A database table as a queue, or Redis Streams**",
+            "chooseWhen": "The volume is small and you already run PostgreSQL or Redis. `SELECT ... FOR UPDATE SKIP LOCKED` lets many workers share a queue table.",
+            "avoidWhen": "Volume grows to many thousands of events each second, or many teams must read the same data. Redis Streams keep data in memory, so retention costs RAM."
+          }
+        ]
+      },
+      "concerns": [],
+      "questions": [
+        {
+          "id": "k1.0.q.what-is-kafka",
+          "q": "What is Apache Kafka, in two or three sentences? What is a log in this context?",
+          "a": "Kafka is a distributed event streaming platform. Producers write events to topics, Kafka stores them durably on several brokers, and consumers read them at their own pace. A log is an append-only, totally ordered sequence of records. Each record has an offset, its position in the log. Kafka splits each topic into partitions, and each partition is one such log."
+        },
+        {
+          "id": "k1.0.q.use-cases",
+          "q": "Name five common Kafka use cases and the role of Kafka in each.",
+          "a": "- **Activity tracking:** page views and clicks go to topics, and many systems read them.\n- **Log aggregation:** servers send log lines to topics, and a sink, such as Elasticsearch, stores them.\n- **Metrics:** applications send statistics to central topics for monitoring and alerts.\n- **CDC:** Debezium reads the database change log and writes each row change to a topic.\n- **Stream processing:** Kafka Streams or Flink read raw topics and write enriched topics.\n\nOther good answers are messaging between microservices and event sourcing."
+        },
+        {
+          "id": "k1.0.q.vs-queue",
+          "q": "How does Kafka differ from a traditional message queue such as a RabbitMQ classic queue or Amazon SQS?",
+          "a": "- **Storage:** a queue deletes a message after an acknowledgement. Kafka keeps events until the retention time ends.\n- **Consumer state:** a queue tracks each message. Kafka stores one offset for each partition and consumer group.\n- **Fan-out:** many consumer groups can read the same Kafka log. A queue usually needs one queue for each subscriber.\n- **Parallelism:** in a consumer group, each partition goes to one consumer, so the partition count limits parallel consumers.\n- **Replay:** a Kafka consumer can move its offset back.\n\nKafka 4.2 added production-ready share groups, which give queue-like consumption with per-record acknowledgements."
+        },
+        {
+          "id": "k1.0.q.zookeeper",
+          "q": "Why does Kafka 4 not need ZooKeeper, and what does it use instead?",
+          "a": "Older Kafka versions kept the cluster metadata, such as brokers, topics and partition leaders, in a separate ZooKeeper cluster. KIP-500 proposed to move this metadata into Kafka itself, managed by a quorum of controllers that use the Raft consensus protocol. This mode is KRaft. Kafka 4.0, released in March 2025, is the first major release without ZooKeeper, so you run one kind of system instead of two. Topic K1.2 covers controllers and KRaft in detail."
+        },
+        {
+          "id": "k1.0.q.why-pull",
+          "q": "Why do Kafka consumers pull data instead of the broker pushing it?",
+          "a": "With push, the broker sets the rate, so a slow consumer gets more data than it can process. With pull, each consumer reads at its own maximum rate, falls behind under load, and catches up later. Pull also allows large batches: the consumer asks for all records after its offset, up to a size limit. Pull makes replay easy, because the consumer sends the offset in each request. The cost is empty polls when there is no data. Kafka reduces this with long polling, where the broker waits for data before it answers."
+        },
+        {
+          "id": "k1.0.q.retention-lag",
+          "q": "What goes wrong if a consumer group stops for 10 days and the topic keeps the default retention of 7 days?",
+          "a": "Kafka deletes old log segments after about 7 days, whether a consumer read them or not. The committed offsets of the group can also expire: `offsets.retention.minutes` (default 7 days) starts to count when the group becomes empty. After 10 days, the group can have no committed offset, or an offset that points to deleted data.\n\nThe consumer then uses `auto.offset.reset`. With the default `latest`, it jumps to the end of the log and silently skips the remaining old events. With `earliest`, it starts from the oldest event that is still there, but the deleted events are still lost. To prevent this, monitor consumer lag and set the retention longer than your worst outage."
+        },
+        {
+          "id": "k1.0.q.slow-jobs",
+          "q": "What goes wrong if a consumer group uses a topic with 3 partitions as a job queue for tasks of 30 seconds each?",
+          "a": "In a consumer group, each partition goes to one consumer. Thus at most 3 consumers do work, and extra consumers stay idle. A consumer processes a partition in order, so one slow or failing job blocks all jobs behind it in that partition. There is no per-job acknowledgement or redelivery, only the offset of the partition. Options: more partitions, a separate worker pool inside the consumer, share groups (production-ready since Kafka 4.2), or a real queue such as RabbitMQ or SQS."
+        },
+        {
+          "id": "k1.0.q.choose-alternative",
+          "q": "A team must send about 200 order events each minute from one service to one worker. Would you choose Kafka? Which alternatives would you consider?",
+          "a": "Probably not Kafka at first. The volume is small, and there is one producer and one consumer. A queue table in the existing database with `FOR UPDATE SKIP LOCKED`, Amazon SQS or RabbitMQ gives the same result with fewer parts. Choose Kafka when other teams must also read the orders, when you need replay, or when the volume grows a lot. A managed Kafka service, such as Amazon MSK or Confluent Cloud, reduces the operations work if you do choose Kafka."
+        }
+      ],
+      "explainers": [],
+      "practice": [
+        {
+          "id": "k1.0.pr.first-events",
+          "task": "Run `docker run -d --name k10 -p 9092:9092 apache/kafka:4.4.0`. Open a shell in the container with `docker exec -it k10 bash`, and go to `/opt/kafka/bin`. Create the topic `demo` with `kafka-topics.sh`. Write three events with `kafka-console-producer.sh`. Give each tool `--bootstrap-server localhost:9092`.",
+          "check": "`kafka-topics.sh --describe --topic demo --bootstrap-server localhost:9092` shows the topic, and the producer accepts your three lines with no error."
+        },
+        {
+          "id": "k1.0.pr.read-twice",
+          "task": "Read the topic `demo` two times with `kafka-console-consumer.sh --from-beginning` and no group option.",
+          "check": "Both reads print the same three events. Reading does not delete events from Kafka."
+        },
+        {
+          "id": "k1.0.pr.group-offset",
+          "task": "Read `demo` with `--group g1 --from-beginning`. Stop the consumer. Start it again with the same command. Then run `kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group g1`.",
+          "check": "The second run prints no old events. The describe output shows `CURRENT-OFFSET` equal to `LOG-END-OFFSET` and `LAG` 0 for each partition."
+        },
+        {
+          "id": "k1.0.pr.replay",
+          "task": "Stop the `g1` consumer. Run `kafka-consumer-groups.sh --bootstrap-server localhost:9092 --reset-offsets --to-earliest --group g1 --topic demo --execute`. Start the `g1` consumer again.",
+          "check": "The consumer prints all three events again. This is replay. The reset command fails if a `g1` consumer is still active."
+        },
+        {
+          "id": "k1.0.pr.compare-table",
+          "task": "Make a table with the rows Kafka, RabbitMQ classic queue, RabbitMQ stream, Amazon SQS and Redis Streams. Add two columns: \"Deletes a message after a read\" and \"Can replay\".",
+          "check": "Your table matches the docs. Kafka, RabbitMQ streams and Redis Streams keep data after a read and can replay. In Redis Streams, `XRANGE` reads old entries again. RabbitMQ classic queues and SQS remove a message after the consumer confirms it."
+        }
+      ]
+    },
+    {
+      "id": "k1.1",
+      "title": "Topics, partitions, offsets and records",
+      "before": [
+        "k1.0"
+      ],
+      "plain": "A topic is like a set of numbered notebooks that many people read at the same time. A writer always adds a new line at the end of one notebook, and each line gets the next line number. Each reader keeps a bookmark, so reading a line does not remove it.",
+      "subtopics": [
+        {
+          "id": "k1.1.sub.records",
+          "label": "Records",
+          "details": "A record (also called an event or a message) is one fact that Kafka stores. It has a key, a value, a timestamp and optional headers. The key and the value are byte arrays, and the broker does not parse them. A serializer in the client turns objects into these bytes. The key can be null, and the value can also be null.\n\nHeaders are key-value pairs for metadata, such as a trace ID. A header key is a string, and a header value is a byte array. By default, the timestamp is CreateTime: the producer sets it. With `message.timestamp.type=LogAppendTime`, the broker writes its own clock time when it appends the record.\n\nAfter the write, each record also has a topic, a partition and an offset. These three values identify the record in the cluster."
+        },
+        {
+          "id": "k1.1.sub.topics-partitions",
+          "label": "Topics and partitions",
+          "details": "A topic is a named stream of records, for example `payments`. Many producers can write to one topic, and many consumers can read it. Kafka does not delete a record when a consumer reads it. Retention settings decide when records go away.\n\nKafka splits each topic into partitions. A partition is an ordered, append-only log: Kafka adds new records only at the end and never changes old ones. The partitions have the numbers 0 to N-1. Different brokers (Kafka servers) hold different partitions, so the cluster spreads the reads and the writes.\n\nA consumer group is a set of consumers that share the work. In a group, only one consumer reads each partition, so the partition count limits the parallel consumers. A share group (topic K2.6) is different: many of its consumers can read the same partition.\n\nYou set the partition count when you create the topic. You can add partitions later, but you cannot remove them. Topic K5.2 explains how to choose the count."
+        },
+        {
+          "id": "k1.1.sub.offsets",
+          "label": "Offsets",
+          "details": "An offset is a 64-bit number that identifies a record inside one partition. The first record in a new partition gets offset 0, and each later record gets a higher offset. Retention does not make Kafka reuse an offset: new records still get higher offsets after old records go away. Offset 5 in partition 0 and offset 5 in partition 1 are two different records.\n\nOffsets can have gaps. Log compaction (topic K3.3) removes records, and transactions add control records that applications do not see. Thus a consumer can go from offset 4 directly to offset 6.\n\nTwo offsets mark the edges of a partition. The log start offset is the oldest offset that the broker still keeps. The log end offset is the offset that the next new record will get."
+        },
+        {
+          "id": "k1.1.sub.ordering",
+          "label": "Ordering within a partition",
+          "details": "Kafka keeps the order of the records inside one partition. A consumer reads a partition in offset order, which is also the order of the writes. Kafka gives no order between partitions. Thus two records in different partitions can reach a consumer in any order.\n\nIf you need order for one entity, such as one customer or one order, give all its records the same key. The same key goes to the same partition, so these records stay in sequence. A topic with one partition gives a total order, but then only one consumer of a group can read it.\n\nProducer retries can also change the order inside a partition. The idempotent producer (a producer that writes each record only once) prevents this, and Kafka turns it on by default. Topic K2.2 explains it."
+        },
+        {
+          "id": "k1.1.sub.key-to-partition",
+          "label": "How a key picks a partition",
+          "details": "The producer client chooses the partition, not the broker. The default logic of the Java producer has three cases:\n\n- **The record names a partition:** the producer uses that partition.\n- **The record has a key:** the producer hashes the serialized key with murmur2 (a fast hash function) and takes the result modulo the partition count. Thus a key always goes to the same partition while the count stays the same.\n- **The record has no key:** the producer stays on one partition until it sends about `batch.size` bytes there, and then it moves to another partition. This sticky logic replaced round-robin in Kafka 2.4. Kafka 3.3 made it uniform, and by default it sends more records to faster brokers. With `partitioner.rack.aware=true` and `client.rack` set, it prefers partitions whose leader is in the same rack. The leader is the broker that takes the writes of a partition, and a rack is a group of servers, such as one zone.\n\nIf you add partitions, the modulo changes, so most keys move to another partition. The old records of a key stay in the old partition. Other clients, such as librdkafka, use a different default hash. Topic K2.1 covers partitioners in depth."
+        },
+        {
+          "id": "k1.1.sub.record-batches",
+          "label": "Record batches",
+          "details": "Kafka always writes records in batches. A record batch is a group of records for one partition, with one shared header. The header holds the base offset, the timestamps, the compression type, a CRC checksum and the producer ID. Each record inside stores only small differences (deltas) from the base offset and the base timestamp, so it stays small.\n\nThe producer collects records into batches in memory and sends them in one request. The broker appends each batch to the log as one unit, and consumers fetch whole batches. With the default topic setting `compression.type=producer`, the broker keeps the batch as the producer compressed it, on disk and on the way to the consumer. This design gives large sequential disk writes and fewer network requests.\n\nKafka 4 uses only the v2 batch format (magic value 2), which came with Kafka 0.11. Kafka 4.0 dropped the older formats v0 and v1. Topic K2.1 covers `batch.size`, `linger.ms` and compression."
+        },
+        {
+          "id": "k1.1.sub.log-segments",
+          "label": "Log segments on disk",
+          "details": "Each partition is a folder under the `log.dirs` directory of the broker. Its name is the topic, a dash and the partition number, for example `orders-0`. The broker splits the log of the partition into segments. Each segment has a set of files with the same name: its base offset (the first offset in the segment) as 20 digits.\n\n- `.log` holds the record batches.\n- `.index` maps offsets to byte positions in the `.log` file. It is sparse: by default it has about one entry for each 4 KiB of records.\n- `.timeindex` maps timestamps to offsets.\n\nThe broker writes only to the newest segment, the active segment. It starts a new segment (a roll) when the active one reaches `segment.bytes` (default 1 GiB) or is `segment.ms` old (default 7 days). To read offset N, the broker finds the segment, looks up the index and reads from that byte position."
+        },
+        {
+          "id": "k1.1.sub.retention",
+          "label": "Retention",
+          "details": "Kafka keeps records after consumers read them. With the default `cleanup.policy=delete`, retention removes old data. `retention.ms` keeps data for 7 days by default. `retention.bytes` limits the size of each partition, and by default it has no limit (-1).\n\nThe broker deletes whole segments, never single records. A segment goes away when its newest record is older than `retention.ms`. A background check runs every 5 minutes by default. Thus a record often stays longer than `retention.ms`.\n\nLog compaction keeps the newest record for each key, and tiered storage moves old segments to remote storage. Topic K3.3 covers both."
+        },
+        {
+          "id": "k1.1.sub.consumer-position",
+          "label": "Consumer position",
+          "details": "The broker does not mark records as read. Instead, a consumer keeps a position for each partition: the offset of the next record that it will read. A position of 5 means that the consumer has received all the records before offset 5. The position moves forward on each `poll()`.\n\nThe committed offset is a copy of the position that the consumer saves in Kafka, so that it can continue after a restart. The position is only a number, so a consumer can seek back and read old records again. If retention deleted the offset at the position, the setting `auto.offset.reset` chooses a new start. Topic K2.3 explains consumer groups, and topic K2.4 explains commits."
+        }
+      ],
+      "links": {
+        "basic": [
+          {
+            "id": "k1.1.link.kafka-docs-intro",
+            "title": "Introduction",
+            "url": "https://kafka.apache.org/44/getting-started/introduction/",
+            "source": "Apache Kafka docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "diagram",
+            "about": "Read the section 'Main Concepts and Terminology'. It defines an event with a key, a value, a timestamp and headers, and it explains topics, partitions and the order for each key. A diagram shows two producers that write to four partitions, with one colour for each key. It does not mention offsets, segments or batches.",
+            "covers": [
+              "Records",
+              "Topics and partitions",
+              "Ordering within a partition",
+              "How a key picks a partition",
+              "Retention"
+            ]
+          },
+          {
+            "id": "k1.1.link.confluent-101-topics",
+            "title": "Kafka Topics Explained: How Events Are Organized",
+            "url": "https://developer.confluent.io/courses/apache-kafka/topics/",
+            "source": "Confluent Developer (Apache Kafka 101)",
+            "type": "video",
+            "date": "2025-05-13",
+            "visual": "video",
+            "about": "A 10-minute video with a full transcript. It shows a topic as a log of immutable messages with a key, a value, a timestamp and headers, and it introduces offsets and retention. It says that offsets start at zero for a topic, but each partition has its own offsets. It also calls header values strings, but they are bytes.",
+            "covers": [
+              "Records",
+              "Topics and partitions",
+              "Offsets",
+              "Retention"
+            ]
+          },
+          {
+            "id": "k1.1.link.confluent-101-partitions",
+            "title": "Intro to Kafka Partitions | Apache Kafka® 101",
+            "url": "https://developer.confluent.io/courses/apache-kafka/partitions/",
+            "source": "Confluent Developer (Apache Kafka 101)",
+            "type": "video",
+            "date": "2025-05-13",
+            "visual": "video",
+            "about": "A 4-minute video that splits one topic log into partitions on different brokers. It explains the order inside a partition and the hash of the key modulo the partition count. It says that records with no key go round-robin, which is out of date: the Java producer uses sticky partitioning. It does not cover offsets or storage.",
+            "covers": [
+              "Topics and partitions",
+              "Ordering within a partition",
+              "How a key picks a partition"
+            ]
+          },
+          {
+            "id": "k1.1.link.conduktor-topics",
+            "title": "Kafka Topics Explained with Examples | Conduktor",
+            "url": "https://www.conduktor.io/kafka/kafka-topics",
+            "source": "Conduktor Kafkademy",
+            "type": "article",
+            "date": "2026-06-07, changed 2026-10-21",
+            "visual": "diagram",
+            "about": "Diagrams of a topic with three partitions, with offsets that grow at the end of each partition. It states that offsets count for each partition, that Kafka never reuses them, and that you cannot reduce the partition count. Its table says 'round-robin' for records with no key, which is out of date. It does not cover segments.",
+            "covers": [
+              "Topics and partitions",
+              "Offsets",
+              "Ordering within a partition",
+              "Retention"
+            ]
+          },
+          {
+            "id": "k1.1.link.softwaremill-viz",
+            "title": "SoftwareMill Kafka Visualization",
+            "url": "https://softwaremill.com/kafka-visualisation/",
+            "source": "SoftwareMill",
+            "type": "interactive",
+            "date": "no date on page (checked 2026-12-21)",
+            "visual": "interactive",
+            "about": "A simulation in the browser of one replicated topic. You set the brokers, the partitions, the replication factor and the speed of the producers and the consumers. Then you watch messages go into the partitions and consumers in a group read them. A marker shows the offset of each consumer in each partition. It does not show keys, segments or retention.",
+            "covers": [
+              "Topics and partitions",
+              "Offsets",
+              "Consumer position"
+            ]
+          },
+          {
+            "id": "k1.1.link.confluent-101-consumers",
+            "title": "Kafka Consumers: Reading and Reacting to Event Streams",
+            "url": "https://developer.confluent.io/courses/apache-kafka/consumers/",
+            "source": "Confluent Developer (Apache Kafka 101)",
+            "type": "video",
+            "date": "2025-05-13",
+            "visual": "video",
+            "about": "A 9-minute video with a transcript. It shows the poll loop, the loop that asks the broker for new records. It also shows how a consumer commits offsets to an internal topic and continues after a crash. Then it shows how a group shares the partitions. It says that Kafka tracks the offset of each consumed message, but the committed offset is the next record to read. The KafkaConsumer Javadoc gives the exact rules.",
+            "covers": [
+              "Consumer position",
+              "Offsets",
+              "Topics and partitions"
+            ]
+          }
+        ],
+        "moderate": [
+          {
+            "id": "k1.1.link.kafka-docs-design",
+            "title": "Design",
+            "url": "https://kafka.apache.org/44/design/design/",
+            "source": "Apache Kafka docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "",
+            "about": "Read the sections 'Efficiency', 'End-to-end Batch Compression', 'Load balancing' and 'Consumer Position'. They explain why Kafka groups records into batches and how a key maps to a partition. They also explain why the consumer position is one number for each partition. The rest of the page covers replication, compaction and quotas for later topics. These sections do not give the byte layout of a batch.",
+            "covers": [
+              "Record batches",
+              "How a key picks a partition",
+              "Consumer position"
+            ]
+          },
+          {
+            "id": "k1.1.link.kafka-docs-basic-ops",
+            "title": "Basic Kafka Operations",
+            "url": "https://kafka.apache.org/44/operations/basic-kafka-operations/",
+            "source": "Apache Kafka docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "",
+            "about": "Read the sections 'Adding and removing topics' and 'Modifying topics'. They show `kafka-topics.sh` commands, the folder name for each partition, and the risks when you add partitions to a topic with keys. They also state that Kafka cannot reduce the partition count. The rest of the page covers tasks for later topics.",
+            "covers": [
+              "Topics and partitions",
+              "How a key picks a partition"
+            ]
+          },
+          {
+            "id": "k1.1.link.strimzi-segments",
+            "title": "Deep dive into Apache Kafka storage internals: segments, rolling and retention",
+            "url": "https://strimzi.io/blog/2021/12/17/kafka-segment-retention/",
+            "source": "Strimzi blog (Paolo Patierno)",
+            "type": "article",
+            "date": "2021-12-17",
+            "visual": "diagram",
+            "about": "Lists the files in a partition folder and draws the sparse offset index and the time index. It explains when segments roll and why records stay longer than `retention.ms`, with a timeline diagram. Its dump command uses the old class `kafka.tools.DumpLogSegments`. In Kafka 4.4, use `bin/kafka-dump-log.sh`. It does not mention that `retention.ms` can now also roll the active segment.",
+            "covers": [
+              "Log segments on disk",
+              "Retention"
+            ]
+          },
+          {
+            "id": "k1.1.link.kafka-consumer-javadoc",
+            "title": "KafkaConsumer (kafka 4.4.0 API)",
+            "url": "https://kafka.apache.org/44/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html",
+            "source": "Apache Kafka Javadoc",
+            "type": "reference",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "",
+            "about": "Read the section 'Offsets and Consumer Position'. It defines the position as the offset of the next record, and it separates the position from the committed position. It also explains why offsets can have gaps. The rest of the page covers groups, commits and threads, which later topics use.",
+            "covers": [
+              "Consumer position",
+              "Offsets"
+            ]
+          },
+          {
+            "id": "k1.1.link.topic-configs",
+            "title": "Topic Configs",
+            "url": "https://kafka.apache.org/44/configuration/topic-configs/",
+            "source": "Apache Kafka docs",
+            "type": "reference",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "",
+            "about": "The reference for `retention.ms`, `retention.bytes`, `segment.bytes`, `segment.ms`, `cleanup.policy` and `message.timestamp.type`, with their defaults. It gives one short paragraph for each setting. It also says when `retention.ms` and `retention.bytes` roll a new segment. A short example creates a topic with `--config` and changes a setting later. It has no diagrams.",
+            "covers": [
+              "Retention",
+              "Log segments on disk",
+              "Records"
+            ]
+          },
+          {
+            "id": "k1.1.link.read-at-offset",
+            "title": "How to read from a specific offset and partition with the Apache Kafka® console consumer",
+            "url": "https://developer.confluent.io/confluent-tutorials/console-consumer-read-specific-offsets-partition/",
+            "source": "Confluent Developer",
+            "type": "tutorial",
+            "date": "no date on page (checked 2026-12-21)",
+            "visual": "",
+            "about": "A short tutorial with one command. The options `--partition` and `--offset` make the console consumer start at a chosen record. It uses the Confluent script name `kafka-console-consumer`; in Apache Kafka, the script is `kafka-console-consumer.sh`. It does not change the committed offsets of a group.",
+            "covers": [
+              "Offsets",
+              "Consumer position"
+            ]
+          }
+        ],
+        "expert": [
+          {
+            "id": "k1.1.link.kafka-docs-message-format",
+            "title": "Message Format",
+            "url": "https://kafka.apache.org/44/implementation/message-format/",
+            "source": "Apache Kafka docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "",
+            "about": "The exact byte layout of a record batch, a record and a record header in the v2 format. It explains the CRC, the bits of the attributes field and the control batches for transactions. It has no diagram, and it only links to the old formats.",
+            "covers": [
+              "Record batches",
+              "Records"
+            ]
+          },
+          {
+            "id": "k1.1.link.confluent-broker-data-plane",
+            "title": "Apache Kafka Broker Performance: A Brief Introduction and Guide",
+            "url": "https://developer.confluent.io/courses/architecture/broker/",
+            "source": "Confluent Developer (Kafka Internals course, Jun Rao)",
+            "type": "video",
+            "date": "2022-04-18",
+            "visual": "video",
+            "about": "An 8-minute video with slides and a transcript, by Jun Rao. It follows one produce request from the partitioner and the record batch to the segment files on the broker, and one fetch request back. It shows how the `.index` file finds the byte range to read. It does not cover retention.",
+            "covers": [
+              "Record batches",
+              "Log segments on disk",
+              "How a key picks a partition"
+            ]
+          },
+          {
+            "id": "k1.1.link.kip-794",
+            "title": "KIP-794: Strictly Uniform Sticky Partitioner",
+            "url": "https://cwiki.apache.org/confluence/spaces/KAFKA/pages/191336857/KIP-794+Strictly+Uniform+Sticky+Partitioner",
+            "source": "Apache Kafka wiki (KIP)",
+            "type": "reference",
+            "date": "last changed 2022-04-13, released in Kafka 3.3.0",
+            "visual": "",
+            "about": "Explains why the first sticky partitioner sent more records to slow brokers, and the new logic that changes partition after `batch.size` bytes. It adds `partitioner.ignore.keys` and adaptive partitioning, and it deprecates `DefaultPartitioner`. It includes test results. It states that the change does not affect records with keys, unless you set `partitioner.ignore.keys=true`.",
+            "covers": [
+              "How a key picks a partition"
+            ]
+          },
+          {
+            "id": "k1.1.link.builtin-partitioner-source",
+            "title": "BuiltInPartitioner.java",
+            "url": "https://github.com/apache/kafka/blob/4.4.0/clients/src/main/java/org/apache/kafka/clients/producer/internals/BuiltInPartitioner.java",
+            "source": "apache/kafka on GitHub (tag 4.4.0)",
+            "type": "repo",
+            "date": "tag 4.4.0 (checked 2026-12-21)",
+            "visual": "",
+            "about": "The Java code of the default partition logic in Kafka 4.4. The method `partitionForKey` computes `Utils.toPositive(Utils.murmur2(serializedKey)) % numPartitions`. The murmur2 function itself is in the class `org.apache.kafka.common.utils.Utils`. The rest of the class holds the sticky and adaptive logic for records with no key. It gives no explanation for beginners.",
+            "covers": [
+              "How a key picks a partition"
+            ]
+          }
+        ],
+        "more": [
+          {
+            "id": "k1.1.link.kafka-docs-log",
+            "title": "Log",
+            "url": "https://kafka.apache.org/44/implementation/log/",
+            "source": "Apache Kafka docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "diagram",
+            "about": "Describes the folder for each partition, the segment files with the first offset as the name, reads by offset and deletes by segment. A diagram shows the segment list with appends, reads and deletes. Some text is very old: it calls an offset a byte position, but an offset is a logical number. It does not name the `.index` and `.timeindex` files. Read it for history, after the Strimzi post.",
+            "covers": [
+              "Log segments on disk",
+              "Offsets",
+              "Retention"
+            ]
+          },
+          {
+            "id": "k1.1.link.gently-down-the-stream",
+            "title": "Gently Down the Stream",
+            "url": "https://www.gentlydownthe.stream/",
+            "source": "Mitch Seymour (Round Robin Publishing)",
+            "type": "book",
+            "date": "2021 (copyright on the book, checked 2026-12-21)",
+            "visual": "diagram",
+            "about": "A short picture book for all ages. Otters in a forest explain events, topics, producers, consumers, partitions and consumer groups. It is a gentle start or a review, One slide shows that messages stay in place after a read. It does not explain offsets, the disk layout or any settings.",
+            "covers": [
+              "Topics and partitions"
+            ]
+          },
+          {
+            "id": "k1.1.link.confluent-sticky-partitioner",
+            "title": "Apache Kafka Producer Improvements: Sticky Partitioner",
+            "url": "https://www.confluent.io/blog/apache-kafka-producer-improvements-sticky-partitioner/",
+            "source": "Confluent blog (Justine Olshan)",
+            "type": "article",
+            "date": "2019-12-18",
+            "visual": "diagram",
+            "about": "Explains why round-robin for records with no key makes small batches, and how the sticky partitioner of Kafka 2.4 fills larger batches. Charts show lower p99 latency (the time that 99% of requests stay under) in benchmarks. Kafka 3.3 replaced this logic (KIP-794), and Kafka 4.0 removed the `DefaultPartitioner` class that the post names.",
+            "covers": [
+              "How a key picks a partition",
+              "Record batches"
+            ]
+          },
+          {
+            "id": "k1.1.link.kip-32",
+            "title": "KIP-32 - Add timestamps to Kafka message",
+            "url": "https://cwiki.apache.org/confluence/spaces/KAFKA/pages/61318265/KIP-32+-+Add+timestamps+to+Kafka+message",
+            "source": "Apache Kafka wiki (KIP)",
+            "type": "reference",
+            "date": "last changed 2019-05-23, released in Kafka 0.10.0",
+            "visual": "",
+            "about": "The design that added a timestamp to each record, with the choice between CreateTime and LogAppendTime. It explains why retention needs record timestamps. Its setting `max.message.time.difference.ms` no longer exists; Kafka 4.4 uses `message.timestamp.before.max.ms` and `message.timestamp.after.max.ms`.",
+            "covers": [
+              "Records"
+            ]
+          },
+          {
+            "id": "k1.1.link.kip-82",
+            "title": "KIP-82 - Add Record Headers",
+            "url": "https://cwiki.apache.org/confluence/spaces/KAFKA/pages/65871723/KIP-82+-+Add+Record+Headers",
+            "source": "Apache Kafka wiki (KIP)",
+            "type": "reference",
+            "date": "last changed 2017-10-19, released in Kafka 0.11.0",
+            "visual": "",
+            "about": "The design of record headers: why Kafka needed them, the `Header` and `Headers` interfaces, and use cases such as routing and tracing. It shows that a header key is a string and a header value is a byte array. It does not give advice on header size or naming.",
+            "covers": [
+              "Records"
+            ]
+          },
+          {
+            "id": "k1.1.link.kip-724",
+            "title": "KIP-724: Drop support for message formats v0 and v1",
+            "url": "https://cwiki.apache.org/confluence/spaces/KAFKA/pages/177047878/KIP-724+Drop+support+for+message+formats+v0+and+v1",
+            "source": "Apache Kafka wiki (KIP)",
+            "type": "reference",
+            "date": "last changed 2026-04-14, released in Kafka 4.0",
+            "visual": "",
+            "about": "Explains why Kafka 4.0 dropped the record formats v0 and v1. It also lists what the v2 batch format added: leader epochs, producer IDs, sequence numbers and headers. It also removes `message.format.version`. It does not describe the v2 layout byte by byte.",
+            "covers": [
+              "Record batches"
+            ]
+          },
+          {
+            "id": "k1.1.link.librdkafka-configuration",
+            "title": "librdkafka CONFIGURATION.md",
+            "url": "https://github.com/confluentinc/librdkafka/blob/master/CONFIGURATION.md",
+            "source": "librdkafka on GitHub",
+            "type": "reference",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "",
+            "about": "The setting `partitioner` lists the hash functions of librdkafka, the C library under many Python, Go and .NET clients. Its default `consistent_random` uses CRC32, not the murmur2 hash of the Java producer. The value `murmur2_random` gives the same partition as the Java producer for records with a key. For records with no key, it picks a random partition, but the Java producer uses sticky logic. The rest of the page lists other client settings.",
+            "covers": [
+              "How a key picks a partition"
+            ]
+          }
+        ],
+        "notRecommended": [
+          {
+            "id": "k1.1.link.conduktor-producers",
+            "title": "Kafka Producer Explained: Keys, Partitioning & Acks | Conduktor",
+            "url": "https://www.conduktor.io/kafka/kafka-producers",
+            "source": "Conduktor Kafkademy",
+            "type": "article",
+            "date": "2026-06-07, changed 2026-10-21",
+            "visual": "diagram",
+            "about": "Diagrams of keys, the parts of a message, serializers and key hashing.",
+            "covers": [
+              "Records",
+              "How a key picks a partition"
+            ],
+            "reason": "Its hash formula ends with `% (numPartitions - 1)`, which is wrong: the Kafka code uses `% numPartitions`. It also says that records with no key go round-robin, which has not been true since Kafka 2.4. Use the Kafka source and the Confluent video instead."
+          },
+          {
+            "id": "k1.1.link.conduktor-segments",
+            "title": "Kafka Internals: Segments, Segment Size & Indexes | Conduktor",
+            "url": "https://www.conduktor.io/kafka/kafka-topics-internals-segments-and-indexes",
+            "source": "Conduktor Kafkademy",
+            "type": "article",
+            "date": "2026-06-07, changed 2026-10-21",
+            "visual": "diagram",
+            "about": "Diagrams of segments, the offset index and the time index, and screenshots of a partition folder.",
+            "covers": [
+              "Log segments on disk"
+            ],
+            "reason": "It names the broker setting `log.segment.ms`, which does not exist. The real settings are `log.roll.ms` and `log.roll.hours` on the broker and `segment.ms` on the topic. The Strimzi post explains the same files with more detail and real numbers."
+          },
+          {
+            "id": "k1.1.link.conduktor-sticky",
+            "title": "Kafka Default Partitioner & Sticky Partitioner | Conduktor",
+            "url": "https://www.conduktor.io/kafka/producer-default-partitioner-and-sticky-partitioner",
+            "source": "Conduktor Kafkademy",
+            "type": "article",
+            "date": "2026-06-07, changed 2026-10-21",
+            "visual": "diagram",
+            "about": "Compares round-robin and sticky partitioning for records with no key, and shows a custom partitioner.",
+            "covers": [
+              "How a key picks a partition"
+            ],
+            "reason": "It shows an obsolete example that sets `partitioner.class` to `DefaultPartitioner`. Kafka 4.0 removed that class, so this setting fails. It also does not mention the Kafka 3.3 change (KIP-794)."
+          },
+          {
+            "id": "k1.1.link.producer-record-javadoc",
+            "title": "ProducerRecord (kafka 4.4.0 API)",
+            "url": "https://kafka.apache.org/44/javadoc/org/apache/kafka/clients/producer/ProducerRecord.html",
+            "source": "Apache Kafka Javadoc",
+            "type": "reference",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "",
+            "about": "The class comment explains the partition choice and the CreateTime and LogAppendTime timestamps.",
+            "covers": [
+              "Records",
+              "How a key picks a partition"
+            ],
+            "reason": "The timestamp part is correct, but the comment still says that records with no key go round-robin. The `partitioner.class` text in the producer configs describes the current sticky logic. Use this page only for the constructors."
+          }
+        ]
+      },
+      "blogs": [],
+      "choose": null,
+      "concerns": [],
+      "questions": [
+        {
+          "id": "k1.1.q.record-parts",
+          "q": "What are the parts of a Kafka record, and which parts does the broker parse?",
+          "a": "- **Key:** optional bytes. The producer uses the key to choose the partition.\n- **Value:** the payload as bytes. It can be null.\n- **Timestamp:** CreateTime from the producer, or LogAppendTime from the broker if the topic sets `message.timestamp.type=LogAppendTime`.\n- **Headers:** optional key-value pairs for metadata. A header key is a string, and a header value is bytes.\n\nThe broker does not parse the key or the value, so the serializers in the clients decide the format. After the write, the topic, the partition and the offset identify the record."
+        },
+        {
+          "id": "k1.1.q.order-per-entity",
+          "q": "A topic has 6 partitions. How do you keep all events of one order in sequence, and which order does Kafka not give you?",
+          "a": "Kafka keeps order only inside one partition. Give every event of one order the same key, for example the order ID. The default partitioner hashes the key, so all these events go to one partition in the sequence of the writes. A consumer reads that partition in offset order.\n\nKafka gives no order between partitions, so events of two different orders can reach consumers in any order. For a total order over the whole topic, you need one partition. Then only one consumer of a group can read the topic."
+        },
+        {
+          "id": "k1.1.q.offset-meaning",
+          "q": "What is an offset? Is offset 42 in partition 0 related to offset 42 in partition 1?",
+          "a": "An offset is a 64-bit number that identifies a record inside one partition. Each partition counts from 0 on its own. Thus offset 42 in partition 0 and offset 42 in partition 1 are two different records with no relation. Retention does not make Kafka reuse an offset: new records still get higher offsets. Offsets can also have gaps, because compaction removes records and transactions add control markers. Code must not expect that the next record always has the current offset plus 1."
+        },
+        {
+          "id": "k1.1.q.add-partitions",
+          "q": "What goes wrong if you increase a topic with keys from 6 to 8 partitions while the producers run?",
+          "a": "The default partitioner computes `murmur2(key) % partitionCount`. When the count changes, most keys map to a different partition. New events of a key go to the new partition, but its old events stay in the old one. Kafka does not move existing data.\n\nA consumer can now read a new event of a key before an older event in the other partition. State that depends on the order for each key, such as an account balance, can become wrong. Consumers with `auto.offset.reset=latest` can also skip the first records in the new partitions. Choose the partition count early, or move to a new topic with a planned cut-over."
+        },
+        {
+          "id": "k1.1.q.mixed-clients",
+          "q": "What goes wrong if a Java service and a Python service with `confluent-kafka` (librdkafka) write the same keys to one topic with default settings?",
+          "a": "The two clients use different default hash functions. The Java producer uses murmur2. librdkafka uses `consistent_random`, which is a CRC32 hash of the key. Thus one key can land in two different partitions, and the order for that key breaks. Consumers that keep state for each partition also see the key in two places. Set `partitioner=murmur2_random` in librdkafka to get the same partition as the Java producer for records with a key."
+        },
+        {
+          "id": "k1.1.q.consumer-down",
+          "q": "What goes wrong if a consumer stops for 9 days and the topic uses the default retention?",
+          "a": "The default `retention.ms` is 7 days, so the broker deletes segments whose newest record is older than that. The committed offsets of the group also expire: `offsets.retention.minutes` (default 7 days) counts from the time the group becomes empty. On restart, the consumer has no committed offset, or one below the log start offset. Then `auto.offset.reset` decides where it starts. With `latest`, the default, it skips all remaining records. With `earliest`, it starts at the oldest remaining record.\n\nIn both cases, this consumer never sees the deleted records. Monitor consumer lag (the records that the consumer has not read yet), and set retention longer than the longest outage that you accept."
+        },
+        {
+          "id": "k1.1.q.find-offset",
+          "q": "How does a broker find the record at offset 1,000,000 in a partition with many segments?",
+          "a": "- The broker keeps the segments of the partition in a sorted map, with the base offset as the key. A lookup finds the segment with the largest base offset that is not above the target.\n- The `.index` file of that segment maps some offsets to byte positions. It is sparse, with about one entry for each 4 KiB of data by default. A binary search over the index entries finds the nearest entry at or below the target.\n- The broker reads the `.log` file from that byte position and scans forward to the batch that holds the target offset.\n\nThus a read costs a few lookups, not a scan of the full log. A lookup by time first uses the `.timeindex` file, which maps timestamps to offsets."
+        },
+        {
+          "id": "k1.1.q.retention-longer",
+          "q": "Why can a record stay on disk much longer than `retention.ms`?",
+          "a": "- The broker deletes whole segments, not single records.\n- A segment can go only when its newest record is older than `retention.ms`. The oldest records in the segment are older still.\n- The active segment closes only after `segment.bytes`, after `segment.ms`, or when retention forces a roll.\n- The retention check runs every 5 minutes by default (`log.retention.check.interval.ms`).\n- After the check, the broker waits `log.segment.delete.delay.ms` (1 minute by default) before it removes the files.\n\nFor time-based retention, treat `retention.ms` as a minimum, not an exact time. If you need a delete deadline, use smaller segments and test the real behaviour."
+        }
+      ],
+      "explainers": [],
+      "practice": [
+        {
+          "id": "k1.1.pr.keyed-records",
+          "task": "Create a topic `orders` with 3 partitions. Start `kafka-console-producer.sh` with `--reader-property parse.key=true --reader-property key.separator=:`. Send 12 records such as `c1:created`, with 6 different keys. Read the topic with `kafka-console-consumer.sh --from-beginning`. Add `--formatter-property print.key=true`, `--formatter-property print.partition=true` and `--formatter-property print.offset=true`.",
+          "check": "Each key shows only one partition number. In each partition, the offsets start at 0 and grow by 1. The records of one key appear in the order that you sent them."
+        },
+        {
+          "id": "k1.1.pr.get-offsets",
+          "task": "Run `kafka-get-offsets.sh --bootstrap-server localhost:9092 --topic orders --time earliest`. Run it again with `--time latest`. Compare both results with the consumer output from the first task.",
+          "check": "For each partition, the earliest offset is 0. The latest offset equals the number of records in that partition, because it is the offset of the next record."
+        },
+        {
+          "id": "k1.1.pr.segments",
+          "task": "Create a topic `seg-demo` with 1 partition and `--config segment.bytes=1048576`. Write about 50 MB with `kafka-producer-perf-test.sh --bootstrap-server localhost:9092 --topic seg-demo --num-records 50000 --record-size 1000 --throughput -1`. List the folder `seg-demo-0` in the `log.dirs` directory. In the Docker image, this directory is `/tmp/kraft-combined-logs`. Run `kafka-dump-log.sh --files` on the first `.log` file. In Docker, run these commands inside the container.",
+          "check": "The folder holds many `.log`, `.index` and `.timeindex` files. Each file name is a base offset with 20 digits. The dump shows batches with `baseOffset`, `lastOffset` and `count`, and most counts are above 1."
+        },
+        {
+          "id": "k1.1.pr.add-partitions",
+          "task": "Write down the partition of each key from the first task. Increase `orders` to 4 partitions with `kafka-topics.sh --alter --partitions 4`. Send the same 6 keys again. Read the topic again with the partition printed. Then try `--partitions 2`.",
+          "check": "At least one key now has its new records in a different partition from its old records. The tool refuses to reduce the count to 2."
+        },
+        {
+          "id": "k1.1.pr.retention",
+          "task": "Create a topic `short-life` with `--config retention.ms=60000 --config segment.ms=10000`. Send 10 records. Wait 2 minutes, then send 1 more record. Wait about 6 more minutes. Then run `kafka-get-offsets.sh` with `--time earliest` for this topic.",
+          "check": "The earliest offset is no longer 0, usually 10. The broker deleted the old segment, but the remaining record still has its original offset."
+        }
+      ]
+    },
+    {
+      "id": "k1.2",
+      "title": "Brokers, replication and KRaft",
+      "before": [
+        "k1.1"
+      ],
+      "plain": "A Kafka cluster is like a team of librarians, where each important book has copies on two or three shelves in different rooms. One librarian owns each book and updates it first, and the others copy the changes. A small committee of controllers keeps the catalogue of who owns which book, so that Kafka needs no outside service such as ZooKeeper.",
+      "subtopics": [
+        {
+          "id": "k1.2.sub.brokers-cluster",
+          "label": "Brokers and the cluster",
+          "details": "A **broker** is one Kafka server process. It stores partition logs on its disks and answers the read and write requests of clients. A **cluster** is a group of brokers that work together. The partitions of a topic spread over the brokers, so the load and the data spread too.\n\nIn KRaft mode, each server has a `node.id` and a role in `process.roles`: `broker`, `controller`, or both. Brokers keep the data. **Controllers** keep the **metadata**, which is the data about the cluster: brokers, topics, partitions, leaders and configs. A client connects to any broker from `bootstrap.servers`, and it then learns from the metadata which broker leads each partition."
+        },
+        {
+          "id": "k1.2.sub.replicas",
+          "label": "Replicas, leaders and followers",
+          "details": "Kafka copies each partition to several brokers. Each copy is a **replica**. The **replication factor** is the number of replicas, including the leader. You set it for each topic, for example with `--replication-factor 3`. The broker default `default.replication.factor` is 1, so set it on purpose.\n\nOne replica is the **leader**. All writes go to the leader. The other replicas are **followers**: they send fetch requests to the leader, like consumers, and append the records to their own logs. Consumers normally read from the leader. With rack settings on the brokers and the clients, they can also read from a follower in the same zone.\n\nThe docs say that a replication factor of 3 lets up to 2 brokers fail before you lose access to the data. A factor of 2 or 3 also lets you restart one broker at a time without a stop in reads."
+        },
+        {
+          "id": "k1.2.sub.isr-hw",
+          "label": "ISR and the high watermark",
+          "details": "The **ISR** (in-sync replicas) is the set of replicas that have all committed records of the leader. A follower stays in the ISR while it keeps a session with the controller and catches up with the leader. If it does not catch up for `replica.lag.time.max.ms` (default 30 s), the leader removes it. When the follower again has all committed records, the leader adds it back. The controller stores each ISR change in the metadata.\n\nA record is **committed** when all replicas in the ISR have it. The **high watermark** (HW) is the offset after the last committed record. Consumers read only records below the HW, so they never see a record that a leader failure can remove. Since KIP-966, the HW does not move while the ISR is smaller than `min.insync.replicas`. The explainer of this topic shows the ISR shrink, the ISR expand and the HW step by step."
+        },
+        {
+          "id": "k1.2.sub.leader-election",
+          "label": "Leader election and preferred leaders",
+          "details": "When a leader fails, the active controller picks a new leader from the ISR. Each replica in the ISR has all committed records, so the cluster loses no committed record. Each new leader gets a higher **leader epoch** (a counter that identifies the leader term), so the replicas can reject an old leader. With Eligible Leader Replicas (ELR, on by default for new clusters from Kafka 4.1), the controller can also pick a safe replica outside the ISR.\n\nIf no ISR replica is alive, `unclean.leader.election.enable` decides. With `false` (the default), the partition stays offline until a safe replica returns. With `true`, an out-of-sync replica can become leader, and the cluster can lose committed records.\n\nThe first broker in the replica list is the **preferred leader**. After a restart, a broker is only a follower, so a few brokers can lead most partitions. With `auto.leader.rebalance.enable=true` (the default), the controller checks every 300 s. It moves leadership back to each preferred leader that is in the ISR again. You can also run `kafka-leader-election.sh --election-type preferred`."
+        },
+        {
+          "id": "k1.2.sub.kraft-quorum",
+          "label": "KRaft controller quorum",
+          "details": "**KRaft** (Kafka Raft) is the way Kafka manages its metadata without ZooKeeper. A small group of controllers forms a **quorum**, which is a group that decides by majority vote. The controllers use a Raft-based protocol to agree on one **metadata log**: the internal single-partition topic `__cluster_metadata`.\n\nThe leader of this log is the **active controller**. It writes every metadata change, for example a new topic or an ISR change. The other controllers are voters and hot standbys: they copy the log, so one of them can take over at once. Brokers are **observers**: they fetch the log and keep a local copy, but they do not vote. Snapshots keep the log short.\n\nA majority of the controllers must be alive. To survive N failures at the same time, you need 2N + 1 controllers. Thus 3 controllers survive 1 failure, and 5 survive 2. Brokers send heartbeats to the active controller. A broker without a heartbeat for `broker.session.timeout.ms` (default 9 s) becomes **fenced**: it leaves the ISR and cannot lead."
+        },
+        {
+          "id": "k1.2.sub.controller-modes",
+          "label": "Controller modes and dynamic quorums",
+          "details": "A **combined** server has `process.roles=broker,controller`. It is simple for a laptop or a test cluster. The docs advise against it for critical environments, because you cannot restart or scale the controllers apart from the brokers. A **dedicated** controller has `process.roles=controller` and runs in its own process, usually on its own machine.\n\nA **static quorum** lists all controllers in `controller.quorum.voters` on every node. A **dynamic quorum** (KIP-853, Kafka 3.9) stores the voter set in the metadata log. Every node sets `controller.quorum.bootstrap.servers`, like `bootstrap.servers` for clients. Then `kafka-metadata-quorum.sh add-controller` and `remove-controller` change the quorum without a full restart.\n\nThe format command decides the quorum type: `kafka-storage.sh format` with `--standalone`, `--initial-controllers` or `--no-initial-controllers` makes a dynamic quorum. The feature `kraft.version=1` shows a dynamic quorum. From Kafka 4.1, you can upgrade a static quorum to a dynamic one."
+        },
+        {
+          "id": "k1.2.sub.zookeeper-removal",
+          "label": "ZooKeeper removal and migration",
+          "details": "Before KRaft, Kafka kept its metadata in Apache ZooKeeper, a separate distributed system. One broker was the controller, and it had to load all metadata from ZooKeeper after a failover. KIP-500 planned to replace ZooKeeper with the controller quorum. KRaft became production ready in Kafka 3.3. Kafka 4.0 (March 2025) removed ZooKeeper mode completely.\n\n**Migration** is the move of the metadata of an existing ZooKeeper cluster into a KRaft quorum. A Kafka 4.x broker cannot do it. You must first run a **bridge release**: the last one is Kafka 3.9. There, you add KRaft controllers, roll the brokers into KRaft mode, and finalize the migration. After the migration, you can upgrade to 4.x. The upgrade notes require software and metadata versions of at least 3.3.\n\nIn Kafka 4.x, ignore tutorials that use `zookeeper.connect` or `--zookeeper`. Those settings no longer exist."
+        },
+        {
+          "id": "k1.2.sub.rack-awareness",
+          "label": "Rack awareness",
+          "details": "A **rack** is a group of brokers that can fail together, for example one server rack or one cloud availability zone. Set `broker.rack` on each broker. When Kafka creates or moves replicas, it puts the replicas of one partition in as many racks as it can: `min(number of racks, replication factor)`.\n\nThus a replication factor of 3 over 3 zones survives the loss of a whole zone. Use the same number of brokers in each rack, because racks with fewer brokers get more replicas. Consumers can set `client.rack` to read from a follower in their own zone. This works only if the brokers set `replica.selector.class` to the rack-aware selector. Phase 5 covers multi-zone and multi-region set-ups."
+        },
+        {
+          "id": "k1.2.sub.durability",
+          "label": "Durability",
+          "details": "Durability means that Kafka keeps every record that it acknowledged, also when brokers fail. In this topic, it means the replication factor, the ISR, the producer setting `acks`, the topic setting `min.insync.replicas` and unclean leader election. The concern below gives the terms and the best practices. Topic K5.1 goes deeper into the settings and their trade-offs."
+        }
+      ],
+      "links": {
+        "basic": [
+          {
+            "id": "k1.2.link.apache-intro",
+            "title": "Introduction",
+            "url": "https://kafka.apache.org/44/getting-started/introduction/",
+            "source": "Apache Kafka docs (4.4)",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "diagram",
+            "about": "The official overview. Read the parts on servers, brokers, partitions and replication. Its figure shows records in four partitions, not replicas. It says that a replication factor of 3 is a common production setting. It does not explain the ISR, leaders, followers or KRaft.",
+            "covers": [
+              "Brokers and the cluster",
+              "Replicas, leaders and followers"
+            ]
+          },
+          {
+            "id": "k1.2.link.confluent-101-brokers",
+            "title": "Kafka Brokers: The Backbone of a Distributed Cluster",
+            "url": "https://developer.confluent.io/courses/apache-kafka/brokers/",
+            "source": "Confluent Developer, Apache Kafka 101",
+            "type": "video",
+            "date": "2025-05-13 (video; page checked 2026-12-21)",
+            "visual": "video",
+            "about": "A 4-minute video lesson with a transcript. It explains brokers, clusters and how partitions spread over brokers. It says that Kafka 4.0 has no ZooKeeper and uses KRaft. It does not explain the controller quorum.",
+            "covers": [
+              "Brokers and the cluster",
+              "ZooKeeper removal and migration"
+            ]
+          },
+          {
+            "id": "k1.2.link.confluent-101-replication",
+            "title": "How Kafka Replication Enables Fault Tolerance",
+            "url": "https://developer.confluent.io/courses/apache-kafka/replication/",
+            "source": "Confluent Developer, Apache Kafka 101",
+            "type": "video",
+            "date": "2025-05-13 (video; page checked 2026-12-21)",
+            "visual": "video",
+            "about": "A 3-minute video lesson on the replication factor, the leader and the followers. It says that clients can read from a follower only if you configure them for it. It does not mention the ISR or `acks`. The text says that the cluster restores lost replicas; in self-managed Kafka, you must reassign partitions for that.",
+            "covers": [
+              "Replicas, leaders and followers"
+            ]
+          },
+          {
+            "id": "k1.2.link.softwaremill-viz",
+            "title": "SoftwareMill Kafka Visualization",
+            "url": "https://softwaremill.com/kafka-visualisation/",
+            "source": "SoftwareMill",
+            "type": "interactive",
+            "date": "checked 2026-12-21",
+            "visual": "interactive",
+            "about": "A free browser simulation. You choose the number of brokers, partitions and the replication factor, then watch records flow to leaders, replicas and consumers. It shows where replicas live. It does not simulate broker failures, the ISR or the high watermark.",
+            "covers": [
+              "Replicas, leaders and followers",
+              "Brokers and the cluster"
+            ]
+          },
+          {
+            "id": "k1.2.link.kafka40-video",
+            "title": "Apache Kafka 4.0 | ZooKeeper out, KRaft in! Scalable, Resilient, High Performance, more Cloud-Native",
+            "url": "https://www.youtube.com/watch?v=wQU0FtQl24A",
+            "source": "Confluent Developer (YouTube), Tim Berglund",
+            "type": "video",
+            "date": "2025-03-28",
+            "visual": "video",
+            "about": "A 10-minute overview of Kafka 4.0. The description lists the removal of ZooKeeper, KRaft for the metadata, and other 4.0 features such as the new rebalance protocol and queues. The course author checked the description, not the full video. Expect a release overview, not KRaft internals.",
+            "covers": [
+              "ZooKeeper removal and migration"
+            ]
+          }
+        ],
+        "moderate": [
+          {
+            "id": "k1.2.link.apache-design-replication",
+            "title": "Design: Replication",
+            "url": "https://kafka.apache.org/44/design/design/",
+            "source": "Apache Kafka docs (4.4)",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "",
+            "about": "The main page for this topic. Scroll to the Replication section and read on to Replica Management. It covers leaders, followers, the ISR, committed records, `acks`, `min.insync.replicas`, unclean leader election, and why Kafka does not use a majority vote for data. The Replication section has no diagrams and does not name the high watermark. The Jun Rao lesson shows the high watermark and preferred leaders.",
+            "covers": [
+              "Replicas, leaders and followers",
+              "ISR and the high watermark",
+              "Leader election and preferred leaders",
+              "Durability"
+            ]
+          },
+          {
+            "id": "k1.2.link.confluent-data-plane",
+            "title": "Kafka Data Replication Protocol: A Complete Guide",
+            "url": "https://developer.confluent.io/courses/architecture/data-replication/",
+            "source": "Confluent Developer, Apache Kafka Internal Architecture (Jun Rao)",
+            "type": "video",
+            "date": "2022-04-20 (video; page checked 2026-12-21)",
+            "visual": "diagram",
+            "about": "A 12-minute video by Jun Rao with a transcript and 18 slides. The slides show the follower fetch, how the high watermark moves, the ISR shrink, leader failure, log truncation with leader epochs, and preferred leaders. It does not cover `min.insync.replicas` or Eligible Leader Replicas, so read the ELR page for the current election rules.",
+            "covers": [
+              "ISR and the high watermark",
+              "Leader election and preferred leaders",
+              "Replicas, leaders and followers"
+            ]
+          },
+          {
+            "id": "k1.2.link.confluent-control-plane",
+            "title": "The Apache Kafka Control Plane",
+            "url": "https://developer.confluent.io/courses/architecture/control-plane/",
+            "source": "Confluent Developer, Apache Kafka Internal Architecture (Jun Rao)",
+            "type": "video",
+            "date": "2022-04-22 (video; page checked 2026-12-21)",
+            "visual": "diagram",
+            "about": "A 12-minute video with 14 slides on KRaft: node roles, `__cluster_metadata`, the active controller, brokers as observers, the vote, reconciliation and snapshots. The page text says that KRaft is production ready from 3.3.1, but the older video calls it a preview. It uses the static `controller.quorum.voters` and does not cover dynamic quorums.",
+            "covers": [
+              "KRaft controller quorum",
+              "Controller modes and dynamic quorums"
+            ]
+          },
+          {
+            "id": "k1.2.link.apache-ops-kraft",
+            "title": "KRaft",
+            "url": "https://kafka.apache.org/44/operations/kraft/",
+            "source": "Apache Kafka docs (4.4)",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "",
+            "about": "The reference for KRaft operations: `process.roles`, combined and dedicated servers, and the 2N + 1 rule. It also covers formatting, static and dynamic quorums, controller changes, and the debug tools for `__cluster_metadata`. It does not explain how Raft works. For a ZooKeeper migration, it points to the 3.9 docs.",
+            "covers": [
+              "KRaft controller quorum",
+              "Controller modes and dynamic quorums",
+              "ZooKeeper removal and migration"
+            ]
+          },
+          {
+            "id": "k1.2.link.apache-ops-basic",
+            "title": "Basic Kafka Operations",
+            "url": "https://kafka.apache.org/44/operations/basic-kafka-operations/",
+            "source": "Apache Kafka docs (4.4)",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "",
+            "about": "Read the sections on adding topics, graceful shutdown, balancing leadership, balancing replicas across racks, and increasing the replication factor. They give the commands and the reasons. The rest of the page covers consumer groups and reassignment, which later topics need.",
+            "covers": [
+              "Replicas, leaders and followers",
+              "Leader election and preferred leaders",
+              "Rack awareness"
+            ]
+          },
+          {
+            "id": "k1.2.link.raft-animation",
+            "title": "Raft: Understandable Distributed Consensus",
+            "url": "https://thesecretlivesofdata.com/raft/",
+            "source": "The Secret Lives of Data (Ben Johnson)",
+            "type": "interactive",
+            "date": "checked 2026-12-21",
+            "visual": "interactive",
+            "about": "A guided animation of plain Raft: leader election with terms and votes, and log replication to a majority. It shows the idea behind the KRaft quorum. It is not about Kafka: KRaft followers pull the log with fetch requests, and KRaft uses epochs and offsets in place of terms and indexes.",
+            "covers": [
+              "KRaft controller quorum"
+            ]
+          }
+        ],
+        "expert": [
+          {
+            "id": "k1.2.link.kip-500",
+            "title": "KIP-500: Replace ZooKeeper with a Self-Managed Metadata Quorum",
+            "url": "https://cwiki.apache.org/confluence/spaces/KAFKA/pages/123898922/KIP-500+Replace+ZooKeeper+with+a+Self-Managed+Metadata+Quorum",
+            "source": "Apache Kafka wiki (KIP)",
+            "type": "reference",
+            "date": "2020-07-09 (last update)",
+            "visual": "diagram",
+            "about": "The design proposal for KRaft. It explains the motivation, the controller quorum, metadata as a log, broker registration and the broker states (fenced, online), and the bridge release plan. It has three diagrams. It is a plan: the details are in later KIPs, and some names changed during the work.",
+            "covers": [
+              "KRaft controller quorum",
+              "ZooKeeper removal and migration"
+            ]
+          },
+          {
+            "id": "k1.2.link.kip-595",
+            "title": "KIP-595: A Raft Protocol for the Metadata Quorum",
+            "url": "https://cwiki.apache.org/confluence/spaces/KAFKA/pages/148647470/KIP-595+A+Raft+Protocol+for+the+Metadata+Quorum",
+            "source": "Apache Kafka wiki (KIP)",
+            "type": "reference",
+            "date": "2023-04-12 (last update)",
+            "visual": "diagram",
+            "about": "The KRaft protocol itself: pull-based fetch, the Vote, BeginQuorumEpoch and EndQuorumEpoch requests, voters and observers, epochs, and the high watermark of the metadata log. It has a state diagram. Its voter set is static; KIP-853 adds dynamic membership.",
+            "covers": [
+              "KRaft controller quorum"
+            ]
+          },
+          {
+            "id": "k1.2.link.kip-853",
+            "title": "KIP-853: KRaft Controller Membership Changes",
+            "url": "https://cwiki.apache.org/confluence/spaces/KAFKA/pages/217391519/KIP-853+KRaft+Controller+Membership+Changes",
+            "source": "Apache Kafka wiki (KIP)",
+            "type": "reference",
+            "date": "2025-12-03 (last update)",
+            "visual": "",
+            "about": "The design of dynamic quorums: directory IDs, the `VotersRecord`, `kraft.version`, one voter change at a time, and the add and remove commands. It is long and has no diagrams. Use the KRaft operations page for the commands of Kafka 4.4.",
+            "covers": [
+              "Controller modes and dynamic quorums"
+            ]
+          },
+          {
+            "id": "k1.2.link.kip-966",
+            "title": "KIP-966: Eligible Leader Replicas",
+            "url": "https://cwiki.apache.org/confluence/spaces/KAFKA/pages/263426970/KIP-966+Eligible+Leader+Replicas",
+            "source": "Apache Kafka wiki (KIP)",
+            "type": "reference",
+            "date": "2025-08-01 (last update)",
+            "visual": "diagram",
+            "about": "The fix for data loss when the last ISR replica has an unclean shutdown. It defines the strict min ISR rule for the high watermark, Eligible Leader Replicas and the new election order. Part 2 (unclean recovery) is a later plan. The page does not say which release shipped which part.",
+            "covers": [
+              "ISR and the high watermark",
+              "Leader election and preferred leaders",
+              "Durability"
+            ]
+          },
+          {
+            "id": "k1.2.link.vanlightly-kip966",
+            "title": "Kafka KIP-966 - Fixing the Last Replica Standing issue",
+            "url": "https://jack-vanlightly.com/blog/2023/8/17/kafka-kip-966-fixing-the-last-replica-standing-issue",
+            "source": "Jack Vanlightly (blog)",
+            "type": "article",
+            "date": "2023-08-17",
+            "visual": "diagram",
+            "about": "A clear analysis of why Kafka needs no fsync on each write. It shows how the last ISR replica can lose committed data, and how ELR fixes it. It has a state diagram and a table of tolerated failures. The author wrote it before the KIP shipped, so check the final names in the KIP.",
+            "covers": [
+              "ISR and the high watermark",
+              "Durability"
+            ]
+          },
+          {
+            "id": "k1.2.link.apache-39-migration",
+            "title": "KRaft (3.9 docs): ZooKeeper to KRaft Migration",
+            "url": "https://kafka.apache.org/39/operations/kraft/",
+            "source": "Apache Kafka docs (3.9)",
+            "type": "docs",
+            "date": "3.9 docs (checked 2026-12-21)",
+            "visual": "",
+            "about": "The official migration procedure on the bridge release 3.9. It lists the phases (metadata load, hybrid, dual-write, finalized), the limits, and how to revert before you finalize. Use it only to migrate an old ZooKeeper cluster. The KRaft parts of this page are older than the 4.4 page.",
+            "covers": [
+              "ZooKeeper removal and migration"
+            ]
+          }
+        ],
+        "more": [
+          {
+            "id": "k1.2.link.redhat-dynamic-quorum",
+            "title": "Dynamic Kafka controller quorum",
+            "url": "https://developers.redhat.com/articles/2024/11/27/dynamic-kafka-controller-quorum",
+            "source": "Red Hat Developer (Federico Valeri, Luke Chen)",
+            "type": "article",
+            "date": "2024-11-27",
+            "visual": "diagram",
+            "about": "A hands-on article for Kafka 3.9: it formats a dynamic quorum, replaces a failed controller disk, and moves from dedicated to combined mode. It has three diagrams. Its limit that a static quorum cannot become dynamic is out of date: Kafka 4.1 added that upgrade.",
+            "covers": [
+              "Controller modes and dynamic quorums"
+            ]
+          },
+          {
+            "id": "k1.2.link.confluent-log-of-logs",
+            "title": "Why ZooKeeper Was Replaced with KRaft - The Log of All Logs",
+            "url": "https://www.confluent.io/blog/why-replace-zookeeper-with-kafka-raft-the-log-of-all-logs/",
+            "source": "Confluent blog (Guozhang Wang)",
+            "type": "article",
+            "date": "2022-03-22",
+            "visual": "diagram",
+            "about": "An illustrated explanation of the problems of the ZooKeeper controller and of metadata as a log. It compares primary-backup replication for data with majority-quorum replication for metadata. It is from 2022, so it does not cover Kafka 4.0 or dynamic quorums.",
+            "covers": [
+              "ZooKeeper removal and migration",
+              "KRaft controller quorum"
+            ]
+          },
+          {
+            "id": "k1.2.link.strimzi-migration",
+            "title": "From ZooKeeper to KRaft: How the Kafka migration works",
+            "url": "https://strimzi.io/blog/2024/03/21/kraft-migration/",
+            "source": "Strimzi blog (Paolo Patierno)",
+            "type": "article",
+            "date": "2024-03-21",
+            "visual": "diagram",
+            "about": "The migration phases with one diagram for each phase, and a look at the records in `__cluster_metadata`. The commands use Kubernetes pods, but the steps are generic. It is older than Kafka 4.0, so it calls the removal of ZooKeeper a future event.",
+            "covers": [
+              "ZooKeeper removal and migration",
+              "KRaft controller quorum"
+            ]
+          },
+          {
+            "id": "k1.2.link.confluent-kraft-sneak-peek",
+            "title": "Apache Kafka Made Simple: A First Glimpse of a Kafka Without ZooKeeper",
+            "url": "https://web.archive.org/web/20211228054846/https://www.confluent.io/blog/kafka-without-zookeeper-a-sneak-peek/",
+            "source": "Confluent blog (Ben Stopford, Ismael Juma), Wayback Machine copy",
+            "type": "article",
+            "date": "2021-03-30",
+            "visual": "",
+            "about": "An early look at the quorum controller. In a lab, Confluent ran tests similar to its 2018 partition tests on a cluster with 2 million partitions. Controlled shutdown took 135 s with ZooKeeper and 32 s with the quorum controller. These are lab numbers for early-access code, not production results. The link is an archive copy, because the original URL now redirects.",
+            "covers": [
+              "ZooKeeper removal and migration",
+              "KRaft controller quorum"
+            ]
+          }
+        ],
+        "notRecommended": [
+          {
+            "id": "k1.2.link.confluent-learn-kraft",
+            "title": "KRaft: Apache Kafka Without ZooKeeper",
+            "url": "https://developer.confluent.io/learn/kraft/",
+            "source": "Confluent Developer",
+            "type": "article",
+            "date": "no date (checked 2026-12-21)",
+            "visual": "diagram",
+            "about": "A short KRaft overview with three diagrams, including the shutdown-time chart. It says that KRaft is production ready for new clusters from Kafka 3.3.",
+            "covers": [
+              "KRaft controller quorum"
+            ],
+            "reason": "Out of date for Kafka 4.x. It calls the migration from ZooKeeper early access and links to ZooKeeper production docs. It does not mention Kafka 4.0 or dynamic quorums."
+          }
+        ]
+      },
+      "blogs": [],
+      "choose": {
+        "when": [
+          {
+            "text": "Choose **dedicated controllers** (`process.roles=controller`) for production clusters.",
+            "why": "The docs advise against combined mode in critical environments. Dedicated controllers let you restart, scale and size the controllers apart from the brokers. A busy broker also cannot slow the metadata quorum."
+          },
+          {
+            "text": "Choose **3 controllers** for most clusters.",
+            "why": "Three controllers survive one controller failure, because a majority of 2 remains. This is the smallest quorum that tolerates a failure."
+          },
+          {
+            "text": "Choose **5 controllers** when the cluster must survive two controller failures at the same time.",
+            "why": "With 2N + 1 controllers, the quorum survives N failures. Five controllers keep a majority during a rolling restart plus one crash."
+          },
+          {
+            "text": "Choose a **dynamic quorum** for new clusters. Format one controller with `--standalone`, then add the other controllers.",
+            "why": "The 4.4 docs recommend this method. Later, you can add, remove or replace a controller with `kafka-metadata-quorum.sh`, without a restart of every node."
+          }
+        ],
+        "avoid": [
+          {
+            "text": "Avoid **combined mode** (`process.roles=broker,controller`) for critical production clusters.",
+            "why": "You cannot roll or scale the controllers separately from the brokers. Broker load and broker failures then also hit the metadata quorum."
+          },
+          {
+            "text": "Avoid **an even number of controllers**, such as 2 or 4.",
+            "why": "Four controllers need a majority of 3, so they survive only one failure, like three controllers. The extra controller adds cost but no fault tolerance."
+          },
+          {
+            "text": "Avoid **one controller** outside development.",
+            "why": "If the only controller fails, no metadata change is possible: no leader election and no new topics. Then a broker failure makes its partitions unavailable."
+          }
+        ],
+        "alternatives": [
+          {
+            "option": "Combined servers (`broker,controller`)",
+            "chooseWhen": "A laptop, a test environment or a very small, non-critical cluster, where fewer machines matter most.",
+            "avoidWhen": "Production clusters where you must restart, scale or isolate the controllers apart from the brokers."
+          },
+          {
+            "option": "Dedicated controllers, static quorum (`controller.quorum.voters`)",
+            "chooseWhen": "An existing cluster that you formatted before dynamic quorums and that you cannot upgrade yet.",
+            "avoidWhen": "New clusters. A static quorum needs a change on every node to replace a controller. From Kafka 4.1, you can upgrade it to a dynamic quorum."
+          },
+          {
+            "option": "Dedicated controllers, dynamic quorum (`controller.quorum.bootstrap.servers`)",
+            "chooseWhen": "New production clusters, and clusters where controller hosts can change, for example on Kubernetes.",
+            "avoidWhen": "Tools or managed services that support only a static quorum. Check them before you change the format."
+          }
+        ]
+      },
+      "concerns": [
+        {
+          "id": "k1.2.con.durability",
+          "label": "Durability",
+          "terms": [
+            {
+              "term": "replication factor",
+              "text": "The number of copies of each partition, including the leader. Set it for each topic."
+            },
+            {
+              "term": "ISR (in-sync replicas)",
+              "text": "The replicas that have all committed records of the leader. Only they can become leader in a clean election."
+            },
+            {
+              "term": "committed record",
+              "text": "A record that all ISR members have. Kafka promises not to lose it while one ISR member stays alive."
+            },
+            {
+              "term": "high watermark (HW)",
+              "text": "The offset after the last committed record. Consumers read only records below it."
+            },
+            {
+              "term": "acks",
+              "text": "Producer setting: `0` (no reply), `1` (leader only) or `all` (the whole ISR). The default is `all`."
+            },
+            {
+              "term": "min.insync.replicas",
+              "text": "The smallest ISR size for an `acks=all` write. Below it, the write fails with `NotEnoughReplicas`, and the HW stops."
+            },
+            {
+              "term": "unclean leader election",
+              "text": "Election of a replica outside the ISR when no ISR replica is alive. It can lose committed records. It is off by default."
+            },
+            {
+              "term": "under-replicated partition",
+              "text": "A partition whose ISR is smaller than its replica list. It shows that a follower is down or slow."
+            },
+            {
+              "term": "ELR (Eligible Leader Replicas)",
+              "text": "Replicas outside the ISR that still have all records up to the HW, so the controller can safely elect them (KIP-966)."
+            }
+          ],
+          "practices": [
+            {
+              "id": "k1.2.bp.rf3-minisr2-acksall",
+              "text": "For important topics, use replication factor 3, `min.insync.replicas=2` and producers with `acks=all`.",
+              "why": "Each acknowledged record is on at least 2 brokers. The topic keeps accepting writes when one broker fails, and it loses no acknowledged record.",
+              "whyNot": "It costs three times the disk and more network traffic, and each write waits for the followers. For metrics or logs where a small loss is acceptable, `acks=1` or a lower replication factor can be enough."
+            },
+            {
+              "id": "k1.2.bp.minisr-below-rf",
+              "text": "Keep `min.insync.replicas` lower than the replication factor, for example 2 with a factor of 3.",
+              "why": "If both values are equal, one broker restart makes the ISR too small. Then all `acks=all` writes fail until the broker catches up.",
+              "whyNot": "No safe exception for a topic that must stay writable during restarts. Equal values only make sense if you prefer a write stop to any risk."
+            },
+            {
+              "id": "k1.2.bp.no-unclean",
+              "text": "Keep `unclean.leader.election.enable=false`, the default.",
+              "why": "An out-of-sync leader can miss committed records. The other replicas then truncate their logs to match it, so the loss becomes permanent.",
+              "whyNot": "For data where availability matters more than completeness, for example a metrics topic, you can enable it for that topic. Record that you accept data loss."
+            },
+            {
+              "id": "k1.2.bp.default-rf",
+              "text": "Set `default.replication.factor=3` and `min.insync.replicas=2` as cluster defaults, or turn off automatic topic creation.",
+              "why": "The defaults are 1 and 1. An automatically created topic then has a single copy, and one disk failure loses its data.",
+              "whyNot": "A development cluster with one broker cannot place 3 replicas. Keep the defaults there."
+            },
+            {
+              "id": "k1.2.bp.racks",
+              "text": "Set `broker.rack` to the availability zone of each broker, and spread the brokers evenly over 3 zones.",
+              "why": "Kafka then puts the replicas of each partition in different zones. A whole zone can fail, and each partition keeps at least 2 copies.",
+              "whyNot": "Traffic between zones can cost money and add latency. A cluster in a single data center has nothing to gain."
+            },
+            {
+              "id": "k1.2.bp.watch-isr",
+              "text": "Alert on under-replicated partitions and on partitions below `min.insync.replicas`.",
+              "why": "A smaller ISR means less safety before any write fails. An early alert gives you time to fix a slow or failed broker.",
+              "whyNot": "No safe exception in production. During a planned rolling restart, expect short alerts and silence them for that time."
+            }
+          ],
+          "links": [
+            {
+              "id": "k1.2.link.broker-configs",
+              "title": "Broker Configs",
+              "url": "https://kafka.apache.org/44/configuration/broker-configs/",
+              "source": "Apache Kafka docs (4.4)",
+              "type": "reference",
+              "date": "current docs (checked 2026-12-21)",
+              "visual": "",
+              "about": "The reference for `min.insync.replicas`, `unclean.leader.election.enable`, `default.replication.factor`, `replica.lag.time.max.ms`, `broker.rack` and `auto.leader.rebalance.enable`, with defaults. The `min.insync.replicas` entry gives the RF 3, min ISR 2, `acks=all` pattern. It explains no trade-offs in depth.",
+              "covers": [
+                "Durability",
+                "ISR and the high watermark",
+                "Rack awareness"
+              ]
+            },
+            {
+              "id": "k1.2.link.producer-acks",
+              "title": "Producer Configs",
+              "url": "https://kafka.apache.org/44/configuration/producer-configs/",
+              "source": "Apache Kafka docs (4.4)",
+              "type": "reference",
+              "date": "current docs (checked 2026-12-21)",
+              "visual": "",
+              "about": "Read the entry for `acks`. It explains `0`, `1` and `all`, the loss case for `acks=1`, and the default `all`. Topic K2.1 covers the other producer settings. It does not explain the ISR.",
+              "covers": [
+                "Durability"
+              ]
+            },
+            {
+              "id": "k1.2.link.apache-elr",
+              "title": "Eligible Leader Replicas",
+              "url": "https://kafka.apache.org/44/operations/eligible-leader-replicas/",
+              "source": "Apache Kafka docs (4.4)",
+              "type": "docs",
+              "date": "current docs (checked 2026-12-21)",
+              "visual": "",
+              "about": "A short page on ELR in Kafka 4.x: the strict min ISR rule, the election order and how to turn it on. It also says where to set `min.insync.replicas`. It does not explain the background; the KIP-966 links do.",
+              "covers": [
+                "Durability",
+                "Leader election and preferred leaders"
+              ]
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "id": "k1.2.q.broker-controller",
+          "q": "What is the difference between a broker and a controller in Kafka 4?",
+          "a": "A broker keeps the logs of partitions and serves the reads and writes of clients. A controller manages the cluster metadata: brokers, topics, partitions, leaders, ISRs and configs. The controllers form a Raft quorum and store the metadata in the `__cluster_metadata` log. One controller is active, and the others are hot standbys. Brokers fetch the metadata log as observers and send heartbeats to the active controller. One server can have both roles (combined mode), but the docs advise dedicated controllers for critical clusters."
+        },
+        {
+          "id": "k1.2.q.rf-isr",
+          "q": "A topic has replication factor 3. What is the ISR, and when does it have fewer than 3 members?",
+          "a": "The ISR is the set of replicas that have all committed records of the leader. All three replicas are in it while they keep up. A follower leaves when it does not catch up for `replica.lag.time.max.ms` (default 30 s). It also leaves when its broker loses its session with the controller, for example after a crash. The follower rejoins when its log reaches the high watermark of the leader, so that it has all committed records again.\n\nOnly ISR members can become leader in a clean election."
+        },
+        {
+          "id": "k1.2.q.hw",
+          "q": "What is the high watermark, and why can a consumer not read the newest record in the leader log?",
+          "a": "The high watermark is the offset after the last committed record. A record becomes committed when all ISR members have it. The leader moves the HW when the follower fetches show that all ISR members have the record. Consumers read only below the HW. A record above it can disappear if the leader fails, because the new leader may not have it. Since KIP-966, the HW also stops while the ISR is smaller than `min.insync.replicas`."
+        },
+        {
+          "id": "k1.2.q.minisr-equals-rf",
+          "q": "What goes wrong if a topic has replication factor 3 and `min.insync.replicas=3`?",
+          "a": "Each `acks=all` write then needs all three replicas in the ISR. When one broker restarts or falls behind, the ISR has only 2 members. The leader then rejects all `acks=all` writes with `NotEnoughReplicas`. Thus a normal rolling restart stops the producers. Since Kafka 3.7 (KIP-966), the HW also stops, so consumers do not see new `acks=1` writes either. Use `min.insync.replicas=2` with a factor of 3."
+        },
+        {
+          "id": "k1.2.q.acks1-loss",
+          "q": "What goes wrong if a producer uses `acks=1` and the leader crashes?",
+          "a": "With `acks=1`, the leader replies after it writes the record to its own log. The followers may not have the record yet. If the leader crashes now, the controller elects a follower from the ISR. The new leader does not have the record, and the old leader truncates its log when it returns. The producer got a success reply, but the cluster lost the record. Use `acks=all` with `min.insync.replicas=2` to prevent this."
+        },
+        {
+          "id": "k1.2.q.unclean",
+          "q": "What is unclean leader election, and why is it off by default?",
+          "a": "It is the election of a replica outside the ISR when no ISR replica is alive. Such a replica can miss committed records. When it becomes leader, its log becomes the truth, and the other replicas truncate to match it. Thus the cluster loses, for good, records that producers saw as successful. With the default `false`, the partition stays offline until a safe replica returns. You trade availability for consistency, so enable it only for data that can accept loss."
+        },
+        {
+          "id": "k1.2.q.controller-count",
+          "q": "How many KRaft controllers do you run, and what goes wrong with 2 or 4?",
+          "a": "The quorum needs a majority of the controllers alive. With 2N + 1 controllers, it survives N failures: 3 survive 1, and 5 survive 2. Two controllers need both alive, so they survive no failure. Four controllers need 3 alive, so they survive only 1 failure, like three. Without a majority, no metadata change is possible: no leader election and no new topics. Most clusters use 3, and large or critical clusters use 5."
+        },
+        {
+          "id": "k1.2.q.zk-upgrade",
+          "q": "A team runs Kafka 3.6 with ZooKeeper and wants Kafka 4.4. What must they do?",
+          "a": "Kafka 4.x has no ZooKeeper mode, and it cannot migrate a ZooKeeper cluster. First, they upgrade to the bridge release 3.9. Then they add a KRaft controller quorum with the same cluster ID and turn on migration mode. They roll the brokers into KRaft mode, and the controller copies the metadata from ZooKeeper. After they finalize, they cannot go back to ZooKeeper. Then they upgrade to 4.4 and remove ZooKeeper."
+        }
+      ],
+      "explainers": [
+        {
+          "id": "k1.2.exp.isr-high-watermark",
+          "title": "ISR, high watermark and min.insync.replicas",
+          "path": "explainers/isr-high-watermark.html",
+          "about": "A step-by-step diagram of one partition with 3 replicas. It shows a write and a commit, the ISR shrink, writes below `min.insync.replicas` with `acks=all` and `acks=1`, the ISR expand, a leader failure and unclean leader election. It uses the Kafka 4.4 docs and the 4.4.0 source. It does not show leader epochs or log truncation.",
+          "covers": [
+            "ISR and the high watermark",
+            "Leader election and preferred leaders",
+            "Durability"
+          ]
+        }
+      ],
+      "practice": [
+        {
+          "id": "k1.2.pr.describe-isr",
+          "task": "Start a 3-broker KRaft cluster in Docker. Create a topic with 3 partitions and replication factor 3. Run `kafka-topics.sh --describe`.",
+          "check": "Each partition shows `Replicas` with 3 broker IDs and an `Isr` with the same 3 IDs. The leaders spread over the three brokers."
+        },
+        {
+          "id": "k1.2.pr.kill-broker",
+          "task": "Stop one broker. Describe the topic again. Then start the broker and wait one minute.",
+          "check": "While the broker is down, partitions that it led have a new leader, and its ID leaves each `Isr`. After the restart, its ID returns to each `Isr`."
+        },
+        {
+          "id": "k1.2.pr.minisr",
+          "task": "Set `min.insync.replicas=3` on the topic. Stop one broker. Produce one record with `--command-property acks=all`.",
+          "check": "The producer logs `NOT_ENOUGH_REPLICAS` warnings while it retries, and the record does not arrive. Set the value to 2 and produce again: the write succeeds."
+        },
+        {
+          "id": "k1.2.pr.quorum",
+          "task": "Run `kafka-metadata-quorum.sh --bootstrap-server localhost:9092 describe --status`. Then stop the active controller and run it again.",
+          "check": "The first output shows `LeaderId`, `CurrentVoters` and `CurrentObservers`. The second output shows a different `LeaderId` and a higher `LeaderEpoch`."
+        },
+        {
+          "id": "k1.2.pr.preferred",
+          "task": "After the broker restart, run `kafka-leader-election.sh --bootstrap-server localhost:9092 --election-type preferred --all-topic-partitions`.",
+          "check": "A new describe shows each leader equal to the first ID in its `Replicas` list."
+        }
+      ]
+    },
+    {
+      "id": "k1.3",
+      "title": "Install and tools",
+      "before": [
+        "k1.0"
+      ],
+      "plain": "Installing Kafka is like setting up a practice kitchen. You need the stove (the broker), the knives (the CLI scripts) and a window into the pots (a web UI). Kafka 4.4 gives you a one-node cluster from one tarball or one `docker run` command. The same scripts work against both.",
+      "subtopics": [
+        {
+          "id": "k1.3.sub.tarball",
+          "label": "Quickstart from the tarball",
+          "details": "The download `kafka_2.13-4.4.0.tgz` holds the server, the CLI scripts in `bin/` and sample configs in `config/`. The `2.13` names the Scala version of the build. Kafka 4 brokers and tools need Java 17 or later. The 4.4 docs fully support Java 17, 21 and 25.\n\nKafka 4 runs only in KRaft mode (Kafka Raft, the built-in metadata quorum), so you format the storage before the first start:\n```bash\nKAFKA_CLUSTER_ID=\"$(bin/kafka-storage.sh random-uuid)\"\nbin/kafka-storage.sh format --standalone -t $KAFKA_CLUSTER_ID -c config/server.properties\nbin/kafka-server-start.sh config/server.properties\n```\n`random-uuid` makes the cluster ID, a unique name for the cluster. `format` writes this ID and a `meta.properties` file into the log directory. `--standalone` makes this node the only voter of the controller quorum.\n\nThe default `config/server.properties` describes one combined node: `process.roles=broker,controller`, `node.id=1`, client port 9092, controller port 9093 and data in `/tmp/kraft-combined-logs`. Kafka asks for an explicit format on purpose. Automatic formatting could hide an error, for example a controller that starts with an empty metadata log."
+        },
+        {
+          "id": "k1.3.sub.docker-images",
+          "label": "Official Docker images",
+          "details": "- **`apache/kafka`**: the JVM image, on Docker Hub from version 3.7.0. `docker run -p 9092:9092 apache/kafka:4.4.0` starts one combined node with the default config. The scripts are in `/opt/kafka/bin` inside the container. That folder is not on the `PATH`, so call the scripts with the full path.\n- **`apache/kafka-native`**: a GraalVM native binary of the broker, from version 3.8.0 (KIP-974). It is smaller, starts faster and uses less memory. The Kafka docs call it experimental and only for development and tests. It has no CLI scripts, so you run them from the tarball on your host.\n\nYou configure both images with environment variables. Add the prefix `KAFKA_`, write `.` as `_`, `_` as `__` and `-` as `___`. Thus `num.partitions` becomes `KAFKA_NUM_PARTITIONS`. If you override any setting, the image drops all its defaults, so you must give every required KRaft setting. Pin a version tag such as `4.4.0`, not `latest`."
+        },
+        {
+          "id": "k1.3.sub.compose",
+          "label": "Docker Compose clusters",
+          "details": "Docker Compose keeps the many environment variables in one `docker-compose.yml` file. A single-node file sets `KAFKA_PROCESS_ROLES: broker,controller` and the replication factor of the internal topics to 1. The default for `offsets.topic.replication.factor` is 3, and one broker cannot hold 3 replicas.\n\nThe `docker/examples` folder in the Kafka repository has two kinds of multi-node files. `cluster/combined` runs 3 nodes that are brokers and controllers at the same time. `cluster/isolated` runs 3 controllers and 3 brokers in separate containers. Each broker maps its client port to its own host port, for example 29092, 39092 and 49092. Pass the image with a variable: `IMAGE=apache/kafka:4.4.0 docker compose -f <file> up`.\n\nThe 4.4 docs do not recommend combined mode for critical deployments. These Compose files help you learn replication and the quorum on one laptop. They are not a production setup."
+        },
+        {
+          "id": "k1.3.sub.listeners",
+          "label": "Listeners and advertised listeners",
+          "details": "A client first connects to any bootstrap address. The broker then sends back metadata with the **advertised listener** of each broker, and the client connects to those addresses. If an advertised address is not reachable from the client, the first connection works, but produce and consume calls fail.\n\nIn Docker you usually define two listeners for each broker:\n- an internal one with the container name, such as `PLAINTEXT://broker-1:19092`, for other containers and for broker-to-broker traffic;\n- an external one with `localhost` and a mapped port, such as `PLAINTEXT_HOST://localhost:29092`, for tools on your host.\n\n`listener.security.protocol.map` gives each listener name a protocol. `inter.broker.listener.name` picks the listener for broker-to-broker traffic, and `controller.listener.names` picks the controller listener. A UI in another container must use the internal listener, because `localhost` inside that container means the container itself."
+        },
+        {
+          "id": "k1.3.sub.cli",
+          "label": "Core CLI scripts",
+          "details": "Each script in `bin/` prints its options when you run it without arguments. All admin tools connect with `--bootstrap-server host:port`. Kafka 3.0 removed the old `--zookeeper` flag from `kafka-topics.sh` (KIP-604), and Kafka 4.0 removed ZooKeeper completely.\n\n- `kafka-topics.sh`: create, list, describe, add partitions to and delete topics.\n- `kafka-console-producer.sh` and `kafka-console-consumer.sh`: send lines from the terminal and print records.\n- `kafka-consumer-groups.sh`: list groups, show the lag for each partition and reset offsets.\n- `kafka-configs.sh`: show and change dynamic configs of topics, brokers, users, clients and groups.\n- `kafka-get-offsets.sh`: show offsets for each partition. `--time -1` (or `latest`) gives the latest offset, and `--time -2` (or `earliest`) gives the earliest.\n- `kafka-metadata-quorum.sh`: `describe --status` and `describe --replication` show the KRaft controller quorum.\n\nKafka 4.2 renamed some options (KIP-1147). Use `--reader-property` for the producer and `--formatter-property` for the consumer instead of `--property`. Use `--command-property` instead of `--producer-property` or `--consumer-property`. Use `--command-config` instead of `--producer.config` or `--consumer.config`. The old names still work in 4.4 with a warning. The upgrade notes say that Kafka 5.0 removes them."
+        },
+        {
+          "id": "k1.3.sub.windows",
+          "label": "Windows setup",
+          "details": "The Kafka docs say that Kafka runs well on Unix systems, but Windows is not a well supported platform. Thus you have three options on Windows:\n1. **Docker Desktop with the WSL 2 backend** and the official image. For most learners, this path is the simplest.\n2. **WSL2** (Windows Subsystem for Linux) with Ubuntu, and the tarball inside it. Then you follow the Linux quickstart.\n3. **Native scripts** in `bin\\windows\\`, such as `kafka-topics.bat`. Use them as clients for a broker in Docker or WSL2, not to run a broker.\n\nThe `.bat` scripts take the same options as the `.sh` scripts, for example `bin\\windows\\kafka-topics.bat --bootstrap-server localhost:9092 --list`. They also need Java 17 or later on Windows."
+        },
+        {
+          "id": "k1.3.sub.web-ui",
+          "label": "Web UIs",
+          "details": "A web UI shows topics, messages, consumer groups and lag in the browser. Each UI is only a Kafka client, so it needs a reachable advertised listener.\n- **Kafbat UI** (`kafbat/kafka-ui`): the maintained continuation of \"UI for Apache Kafka\". Key contributors of the original project run it. Apache 2.0 licence, release v1.5.1 in November 2026. Start it with `docker run -p 8080:8080 -e DYNAMIC_CONFIG_ENABLED=true ghcr.io/kafbat/kafka-ui`.\n- **provectus/kafka-ui**: the original project. Its last release is v0.7.2 from April 2024. Do not start new setups with it.\n- **AKHQ**: Apache 2.0. It covers topics, data, consumer groups, Schema Registry, Kafka Connect and ACLs.\n- **Redpanda Console** (formerly Kowl): works with any Kafka cluster. Its core uses the BSL (Business Source License), a source-available licence.\n- **Conduktor Console**: a commercial product with a free Community Edition that you run with Docker Compose."
+        },
+        {
+          "id": "k1.3.sub.kcat",
+          "label": "kcat",
+          "details": "kcat (formerly kafkacat, renamed in August 2021) is a small command-line producer and consumer without a JVM. It uses librdkafka, so it starts fast and fits shell scripts.\n\n- `-P` produces from standard input, `-C` consumes, and `-L` lists brokers, topics and partitions.\n- `-G <group>` joins a consumer group, `-J` prints each record as JSON, and `-X key=value` sets any librdkafka property.\n- `-f '%k %p %o %s\\n'` prints the key, partition, offset and value of each record.\n\nThe last release is 1.7.0 from August 2021, and the last commit is from November 2022. It still works for basic jobs, but it gets no new features."
+        },
+        {
+          "id": "k1.3.sub.clients",
+          "label": "Client libraries",
+          "details": "The Kafka project maintains only the Java clients: `org.apache.kafka:kafka-clients:4.4.0` gives the producer, consumer, share consumer and admin client. Kafka Streams and Kafka Connect are also Java.\n\nMost other languages use **librdkafka**, a C library with a BSD licence that Confluent maintains. Bindings on top of it include `confluent-kafka-python`, `confluent-kafka-go`, `confluent-kafka-dotnet` and `rust-rdkafka`. Other clients implement the protocol themselves. The Clients page of the Kafka wiki lists them.\n\nNon-Java clients have their own release cycle, so a new Kafka feature can reach them later. Kafka 4.0 removed old protocol versions: Java clients must be version 2.1 or later. For non-Java clients, check KIP-896."
+        }
+      ],
+      "links": {
+        "basic": [
+          {
+            "id": "k1.3.link.quickstart",
+            "title": "Quick Start (4.4)",
+            "url": "https://kafka.apache.org/44/getting-started/quickstart/",
+            "source": "Apache Kafka docs",
+            "type": "tutorial",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "",
+            "about": "The official eight-step quickstart for 4.4.0: download the tarball, run `random-uuid` and `format --standalone`, start the server or the Docker images. Then it creates a topic with one partition, describes it, produces and consumes, and runs a small Kafka Connect pipeline. It does not show keys, topics with several partitions, consumer groups or a multi-node cluster.",
+            "covers": [
+              "Quickstart from the tarball",
+              "Official Docker images",
+              "Core CLI scripts"
+            ]
+          },
+          {
+            "id": "k1.3.link.docker-docs",
+            "title": "Docker (Getting Started, 4.4)",
+            "url": "https://kafka.apache.org/44/getting-started/docker/",
+            "source": "Apache Kafka docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "",
+            "about": "A short page about the two official images: `apache/kafka` (JVM, from 3.7.0) and `apache/kafka-native` (GraalVM, from 3.8.0). It says that the native image is experimental and supports SASL from 4.4.0. It does not explain environment variables or Compose; it links to the usage guide for that.",
+            "covers": [
+              "Official Docker images"
+            ]
+          },
+          {
+            "id": "k1.3.link.confluent-console-tutorial",
+            "title": "How to use the Apache Kafka console producer and consumer",
+            "url": "https://developer.confluent.io/confluent-tutorials/console-consumer-producer-basic/",
+            "source": "Confluent Developer",
+            "type": "tutorial",
+            "date": "no date on page (checked 2026-12-21)",
+            "visual": "",
+            "about": "A very short recipe that produces records with keys (`--reader-property parse.key=true`) and prints them with `--formatter-property print.key=true`. It already uses the option names of KIP-1147. It writes the scripts without `.sh`, as in Confluent Platform. It assumes a running broker and does not set up a cluster.",
+            "covers": [
+              "Core CLI scripts"
+            ]
+          },
+          {
+            "id": "k1.3.link.conduktor-windows-kraft",
+            "title": "How to install Apache Kafka on Windows without ZooKeeper (KRaft mode)",
+            "url": "https://www.conduktor.io/kafka/how-to-install-apache-kafka-on-windows-without-zookeeper-kraft-mode",
+            "source": "Conduktor Kafkademy",
+            "type": "tutorial",
+            "date": "2026-06-07, changed 2026-10-20",
+            "visual": "",
+            "about": "Step by step: install WSL2 with `wsl --install`, install Java 25, download the tarball, format the storage with `--standalone` and start one broker. It uses 4.3.1, but the steps are the same for 4.4.0. It does not cover the native `.bat` scripts or Docker Desktop.",
+            "covers": [
+              "Windows setup",
+              "Quickstart from the tarball"
+            ]
+          },
+          {
+            "id": "k1.3.link.kcat-examples",
+            "title": "kcat (formerly kafkacat) Utility for Confluent Platform",
+            "url": "https://docs.confluent.io/platform/current/tools/kafkacat-usage.html",
+            "source": "Confluent docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "",
+            "about": "Short examples of the consumer, producer and metadata modes, with sample output. They show how to print keys and list partitions. The page says that Confluent does not support kcat. It does not explain how to run a Kafka cluster.",
+            "covers": [
+              "kcat"
+            ]
+          }
+        ],
+        "moderate": [
+          {
+            "id": "k1.3.link.docker-usage-guide",
+            "title": "Kafka Docker Image Usage Guide (docker/examples, tag 4.4.0)",
+            "url": "https://github.com/apache/kafka/blob/4.4.0/docker/examples/README.md",
+            "source": "apache/kafka on GitHub",
+            "type": "repo",
+            "date": "tag 4.4.0 (released 2026-10-22)",
+            "visual": "",
+            "about": "The usage guide and Compose examples of the official images: default configs, file input, the rules for environment variable names, and SASL and SSL modes. It explains single-node files and multi-node files in combined and isolated mode, with internal and host listeners. The commands assume a clone of the repository. It does not explain why each setting exists.",
+            "covers": [
+              "Official Docker images",
+              "Docker Compose clusters",
+              "Listeners and advertised listeners"
+            ]
+          },
+          {
+            "id": "k1.3.link.docker-hub",
+            "title": "apache/kafka on Docker Hub",
+            "url": "https://hub.docker.com/r/apache/kafka",
+            "source": "Docker Hub (Apache Kafka project)",
+            "type": "tutorial",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "",
+            "about": "The image overview is a complete small tutorial. It runs the CLI inside the container, overrides settings with `KAFKA_` variables and writes a single-node Compose file. Then it maps ports for clients on the host and builds a 3-controller, 3-broker cluster with two listeners for each broker. It warns that overriding one setting drops all defaults. It does not cover security or the native image.",
+            "covers": [
+              "Official Docker images",
+              "Docker Compose clusters",
+              "Listeners and advertised listeners"
+            ]
+          },
+          {
+            "id": "k1.3.link.basic-operations",
+            "title": "Basic Kafka Operations (4.4)",
+            "url": "https://kafka.apache.org/44/operations/basic-kafka-operations/",
+            "source": "Apache Kafka docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "",
+            "about": "The reference for everyday CLI work: `kafka-topics.sh` to create, alter and delete topics, `kafka-configs.sh` for topic configs and quotas, and `kafka-consumer-groups.sh` to show lag and reset offsets. It also covers share groups, leader balance and partition moves. It does not cover the console producer and consumer or `kafka-get-offsets.sh`.",
+            "covers": [
+              "Core CLI scripts"
+            ]
+          },
+          {
+            "id": "k1.3.link.listeners-explained",
+            "title": "Kafka Listeners - Explained",
+            "url": "https://www.confluent.io/blog/kafka-listeners-explained/",
+            "source": "Confluent blog (Robin Moffatt)",
+            "type": "article",
+            "date": "2019-07-01, changed 2025-08-18",
+            "visual": "diagram",
+            "about": "Diagrams show how a client bootstraps and then connects to the advertised address. It solves the common Docker and AWS cases with an internal and an external listener. The Compose example still starts ZooKeeper, but the listener settings are the same in Kafka 4.",
+            "covers": [
+              "Listeners and advertised listeners"
+            ]
+          },
+          {
+            "id": "k1.3.link.kafbat-ui",
+            "title": "kafbat/kafka-ui (Kafbat UI)",
+            "url": "https://github.com/kafbat/kafka-ui",
+            "source": "GitHub (Kafbat)",
+            "type": "repo",
+            "date": "release v1.5.1, 2026-11-20 (checked 2026-12-21)",
+            "visual": "",
+            "about": "The README shows animated screen captures of topics, messages and consumer lag. It gives the `docker run` demo command and a Compose file. You must run the UI yourself; the page is not interactive. It says that the Kafbat team continues the old UI for Apache Kafka project. It does not show how to reach a broker on your host from the container.",
+            "covers": [
+              "Web UIs"
+            ]
+          },
+          {
+            "id": "k1.3.link.kcat-readme",
+            "title": "kcat README",
+            "url": "https://github.com/edenhill/kcat",
+            "source": "GitHub (Magnus Edenhill)",
+            "type": "repo",
+            "date": "last release 1.7.0, 2021-08-23 (checked 2026-12-21)",
+            "visual": "",
+            "about": "The full guide to kcat. It gives install packages for Linux and macOS, and a source build on Windows with NuGet and MSBuild. It covers the producer, consumer, group and metadata modes, the `-f` output format and Avro decoding. It explains the rename from kafkacat. It does not mention new Kafka features, because the project has had no release since 2021.",
+            "covers": [
+              "kcat"
+            ]
+          },
+          {
+            "id": "k1.3.link.apis",
+            "title": "API (4.4)",
+            "url": "https://kafka.apache.org/44/apis/",
+            "source": "Apache Kafka docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "",
+            "about": "Lists the six core APIs. For several of them, it gives the Maven dependency, such as `kafka-clients` 4.4.0. It says that the project maintains only the Java clients. It has no code examples; it links to the Javadocs.",
+            "covers": [
+              "Client libraries"
+            ]
+          }
+        ],
+        "expert": [
+          {
+            "id": "k1.3.link.kraft-ops",
+            "title": "KRaft (Operations, 4.4)",
+            "url": "https://kafka.apache.org/44/operations/kraft/",
+            "source": "Apache Kafka docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "",
+            "about": "Process roles, controller counts and `controller.quorum.bootstrap.servers`. It shows every `kafka-storage.sh format` variant: `--standalone`, `--initial-controllers` and `--no-initial-controllers`. It also explains `kafka-metadata-quorum.sh` with sample output, `kafka-dump-log.sh` and adding or removing controllers. For the tarball, only the format step applies. It does not cover Docker or Compose.",
+            "covers": [
+              "Quickstart from the tarball",
+              "Core CLI scripts"
+            ]
+          },
+          {
+            "id": "k1.3.link.upgrade-notes",
+            "title": "Upgrading (4.4)",
+            "url": "https://kafka.apache.org/44/getting-started/upgrade/",
+            "source": "Apache Kafka docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "",
+            "about": "The notable changes of each release. For tools, read the 4.2.0 notes on KIP-1147 (`--reader-property`, `--formatter-property`, `--command-config`). Also read the 4.0.0 notes: Java 17 for brokers and tools, removed tool options and the minimum client version 2.1. It is long and not ordered by tool.",
+            "covers": [
+              "Core CLI scripts",
+              "Client libraries"
+            ]
+          },
+          {
+            "id": "k1.3.link.librdkafka",
+            "title": "librdkafka README",
+            "url": "https://github.com/confluentinc/librdkafka",
+            "source": "GitHub (Confluent)",
+            "type": "repo",
+            "date": "release v2.16.0, 2026-10-06 (checked 2026-12-21)",
+            "visual": "",
+            "about": "Features of the C/C++ client, such as idempotent and transactional producers and an admin client. Share consumers (KIP-932) are a preview in the C API only. It lists the language bindings on top of it, with links. It does not compare it with the Java client.",
+            "covers": [
+              "Client libraries"
+            ]
+          }
+        ],
+        "more": [
+          {
+            "id": "k1.3.link.hardware-os",
+            "title": "Hardware and OS (4.4)",
+            "url": "https://kafka.apache.org/44/operations/hardware-and-os/",
+            "source": "Apache Kafka docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "",
+            "about": "The official statement that Kafka runs well on Unix and that Windows is not a well supported platform. It gives no WSL setup steps. The rest of the page is about file descriptors, disks and file systems for production.",
+            "covers": [
+              "Windows setup"
+            ]
+          },
+          {
+            "id": "k1.3.link.kafka-wiki-clients",
+            "title": "Clients (Kafka wiki)",
+            "url": "https://cwiki.apache.org/confluence/spaces/KAFKA/pages/30736606/Clients",
+            "source": "Apache Kafka wiki",
+            "type": "reference",
+            "date": "last changed 2025-12-26",
+            "visual": "",
+            "about": "A community list of clients for many languages. The maintainers say that they have not tried all these clients and cannot vouch for them. Some entries are old, so check the repository activity of each client yourself.",
+            "covers": [
+              "Client libraries"
+            ]
+          },
+          {
+            "id": "k1.3.link.testcontainers-kafka",
+            "title": "Kafka Module (Testcontainers for Java)",
+            "url": "https://java.testcontainers.org/modules/kafka/",
+            "source": "Testcontainers docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "",
+            "about": "Starts a real broker for tests. `KafkaContainer` supports `apache/kafka` and `apache/kafka-native`, and `ConfluentKafkaContainer` supports `confluentinc/cp-kafka`. The section on listeners adds a second listener for a client in another container. It does not cover multi-node clusters.",
+            "covers": [
+              "Official Docker images",
+              "Listeners and advertised listeners"
+            ]
+          },
+          {
+            "id": "k1.3.link.akhq-docs",
+            "title": "Quick preview (AKHQ docs)",
+            "url": "https://akhq.io/docs/",
+            "source": "AKHQ",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "",
+            "about": "Quick preview with Docker Compose and the installation guide. The text says the preview starts a ZooKeeper node, but the current Compose file in the repository runs Kafka in KRaft mode. It does not compare AKHQ with other UIs.",
+            "covers": [
+              "Web UIs"
+            ]
+          },
+          {
+            "id": "k1.3.link.redpanda-console",
+            "title": "Redpanda Console README",
+            "url": "https://github.com/redpanda-data/console",
+            "source": "GitHub (Redpanda Data)",
+            "type": "repo",
+            "date": "release v3.15.0, 2026-11-18 (checked 2026-12-21)",
+            "visual": "video",
+            "about": "A demo video and the feature list: message viewer with filters, consumer groups, ACLs, Schema Registry and Kafka Connect. It explains how to reach a local Kafka from the container with `host.docker.internal` and a matching advertised listener. The licence files say BSL for the core. The README does not cover a production deployment.",
+            "covers": [
+              "Web UIs",
+              "Listeners and advertised listeners"
+            ]
+          },
+          {
+            "id": "k1.3.link.conduktor-get-started",
+            "title": "Conduktor quick start — deploy Console with Docker Compose",
+            "url": "https://docs.conduktor.io/guide/get-started",
+            "source": "Conduktor docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "diagram",
+            "about": "One `curl` and `docker compose` command starts Conduktor Console with a Redpanda cluster, PostgreSQL and sample data. An overview diagram shows how these parts connect. It does not show how to connect Console to your own Apache Kafka cluster.",
+            "covers": [
+              "Web UIs"
+            ]
+          }
+        ],
+        "notRecommended": [
+          {
+            "id": "k1.3.link.provectus-kafka-ui",
+            "title": "provectus/kafka-ui (UI for Apache Kafka)",
+            "url": "https://github.com/provectus/kafka-ui",
+            "source": "GitHub (Provectus)",
+            "type": "repo",
+            "date": "last release v0.7.2, 2024-04-10",
+            "visual": "",
+            "about": "The original web UI that many older tutorials use, with the image `provectuslabs/kafka-ui`.",
+            "covers": [
+              "Web UIs"
+            ],
+            "reason": "No release after April 2024 and no push after July 2024. Its docs site `docs.kafka-ui.provectus.io` did not resolve on 2026-12-21. Use the Kafbat UI fork, which its core contributors maintain."
+          },
+          {
+            "id": "k1.3.link.digitalocean-ubuntu",
+            "title": "How To Install Apache Kafka on Ubuntu 20.04",
+            "url": "https://www.digitalocean.com/community/tutorials/how-to-install-apache-kafka-on-ubuntu-20-04",
+            "source": "DigitalOcean",
+            "type": "tutorial",
+            "date": "2021-02-10, changed 2023-02-02",
+            "visual": "",
+            "about": "A popular install guide with systemd units for ZooKeeper and Kafka 2.8.2. Some reader comments mention Kafka 3.x.",
+            "covers": [
+              "Quickstart from the tarball"
+            ],
+            "reason": "It downloads Kafka 2.8.2, and its Kafka service needs `zookeeper.service`. Kafka 4 has no ZooKeeper mode, so these steps do not work. Use the official 4.4 quickstart."
+          },
+          {
+            "id": "k1.3.link.wurstmeister-docker",
+            "title": "wurstmeister/kafka-docker",
+            "url": "https://github.com/wurstmeister/kafka-docker",
+            "source": "GitHub (wurstmeister)",
+            "type": "repo",
+            "date": "last image 2.13-2.8.1, 2022-05-28",
+            "visual": "",
+            "about": "An old community Docker image that many Compose files from 2017 to 2022 use. It is not an official Apache Kafka image.",
+            "covers": [
+              "background"
+            ],
+            "reason": "The newest image is Kafka 2.8.1, and the Compose file needs a ZooKeeper container. Use the official `apache/kafka` image."
+          },
+          {
+            "id": "k1.3.link.conduktor-windows-zk",
+            "title": "How to install Apache Kafka on Windows",
+            "url": "https://www.conduktor.io/kafka/how-to-install-apache-kafka-on-windows",
+            "source": "Conduktor Kafkademy",
+            "type": "tutorial",
+            "date": "2026-06-07, changed 2026-10-16",
+            "visual": "",
+            "about": "The legacy Windows guide: WSL2, Java 11, Kafka 3.9.2 and a ZooKeeper process.",
+            "covers": [
+              "Windows setup"
+            ],
+            "reason": "The page itself marks it as legacy: Kafka 4 removed ZooKeeper. Use the KRaft version of the same guide."
+          },
+          {
+            "id": "k1.3.link.conduktor-producer-cli",
+            "title": "Kafka producer CLI tutorial",
+            "url": "https://www.conduktor.io/kafka/kafka-producer-cli-tutorial",
+            "source": "Conduktor Kafkademy",
+            "type": "tutorial",
+            "date": "2026-06-07, changed 2026-10-20",
+            "visual": "",
+            "about": "Explains the console producer, keys with `parse.key` and `key.separator`, input from a file and the auto-creation of topics.",
+            "covers": [
+              "Core CLI scripts"
+            ],
+            "reason": "It uses `--property` and `--producer-property`, which Kafka 4.2 deprecated (KIP-1147). It also gives `--broker-list` for old Kafka versions; the 4.4 console producer does not accept it. Use the Confluent recipe and the 4.4 docs."
+          }
+        ]
+      },
+      "blogs": [],
+      "choose": {
+        "when": [
+          {
+            "text": "You need a local Kafka 4.4 on Windows, macOS or Linux with one command.",
+            "why": "`docker run -p 9092:9092 apache/kafka:4.4.0` starts a combined node with the default config. You do not install Java on the host."
+          },
+          {
+            "text": "You want to switch between Kafka versions or reset the data often.",
+            "why": "You change the image tag to change the version. `docker compose down` removes the containers and their data, unless you mounted a volume."
+          },
+          {
+            "text": "You want a multi-node cluster on one laptop to learn replication and the quorum.",
+            "why": "The Kafka repository and the Docker Hub page give Compose files for combined and isolated clusters with 3 controllers."
+          },
+          {
+            "text": "Your automated tests need a real broker, not a mock.",
+            "why": "Testcontainers starts `apache/kafka` or the faster `apache/kafka-native` image for each test run."
+          }
+        ],
+        "avoid": [
+          {
+            "text": "You plan a production cluster.",
+            "why": "The Docker Hub page says its multi-node example is not for production, and the native image is experimental. Production needs dedicated disks, monitoring and separate controllers."
+          },
+          {
+            "text": "You want to learn the server files and the startup steps.",
+            "why": "The tarball shows `server.properties`, the `format` step and the log directory directly. The image hides these steps in its start script."
+          },
+          {
+            "text": "Your laptop cannot run Docker, for example because of company policy or little RAM.",
+            "why": "The tarball needs only Java 17 or later on Linux, macOS or WSL2."
+          },
+          {
+            "text": "A team must share one cluster that runs all the time.",
+            "why": "A container on a laptop stops when the laptop sleeps. A managed service or a shared server keeps running."
+          }
+        ],
+        "alternatives": [
+          {
+            "option": "**`apache/kafka` Docker image**",
+            "chooseWhen": "You want the default local setup, the CLI inside the container and Compose files for several nodes.",
+            "avoidWhen": "Docker is not available, or you want to learn the startup steps by hand."
+          },
+          {
+            "option": "**`apache/kafka-native` Docker image**",
+            "chooseWhen": "Tests need a broker that starts fast and uses little memory.",
+            "avoidWhen": "You need the CLI scripts in the container or anything close to production. The image is experimental."
+          },
+          {
+            "option": "**Tarball** on Linux, macOS or WSL2",
+            "chooseWhen": "You want to see every file and step, or you need the CLI scripts on the host anyway.",
+            "avoidWhen": "You need several brokers quickly. Each node needs its own config file, ports and log directory."
+          },
+          {
+            "option": "**Testcontainers**",
+            "chooseWhen": "Integration tests in Java or another supported language must start and stop a broker on their own.",
+            "avoidWhen": "You want a cluster that stays up between runs for manual exploration."
+          },
+          {
+            "option": "**Managed dev cluster**, for example a Confluent Cloud trial",
+            "chooseWhen": "You want to try cloud features or share a cluster with a team without running servers.",
+            "avoidWhen": "You must not sign up with a credit card, or you need to change broker settings. Managed services hide most server settings."
+          }
+        ]
+      },
+      "concerns": [],
+      "questions": [
+        {
+          "id": "k1.3.q.start-steps",
+          "q": "What are the steps to start a single Kafka 4.4 node from the tarball, and why must you format the storage first?",
+          "a": "1. Install Java 17 or later and extract `kafka_2.13-4.4.0.tgz`.\n2. Run `bin/kafka-storage.sh random-uuid` to make a cluster ID.\n3. Run `bin/kafka-storage.sh format --standalone -t <id> -c config/server.properties`.\n4. Run `bin/kafka-server-start.sh config/server.properties`.\n\nKafka 4 runs only in KRaft mode. The format step writes the cluster ID and the first quorum state into the log directory. Kafka does not format automatically, because that could hide an error, such as a controller that starts with an empty metadata log."
+        },
+        {
+          "id": "k1.3.q.zookeeper-flag",
+          "q": "An old tutorial runs `kafka-topics.sh --zookeeper localhost:2181 --create ...`. What happens on Kafka 4.4, and what do you use instead?",
+          "a": "The command fails, because `kafka-topics.sh` has no `--zookeeper` option. Kafka 3.0 removed it (KIP-604), and Kafka 4.0 removed ZooKeeper completely. Use `--bootstrap-server localhost:9092`: the tool then talks to a broker through the Admin API. Some KRaft tools, such as `kafka-metadata-quorum.sh` and `kafka-features.sh`, also accept `--bootstrap-controller` to talk to the controllers directly. Treat any tutorial that starts ZooKeeper as outdated for Kafka 4."
+        },
+        {
+          "id": "k1.3.q.images",
+          "q": "What is the difference between `apache/kafka` and `apache/kafka-native`, and when do you pick each?",
+          "a": "- `apache/kafka` runs the broker on a JVM and includes the CLI scripts in `/opt/kafka/bin`. Use it for most local work and for multi-node Compose files.\n- `apache/kafka-native` runs a GraalVM native binary. It is smaller, starts faster and uses less memory, so it suits tests, for example with Testcontainers. The Kafka docs call it experimental and not for production. It has no CLI scripts, so you need the tarball on the host.\n\nBoth images read the same `KAFKA_` environment variables and the same Compose files."
+        },
+        {
+          "id": "k1.3.q.one-env-var",
+          "q": "What goes wrong if you run `docker run -e KAFKA_NUM_PARTITIONS=3 apache/kafka:4.4.0` and set no other variable?",
+          "a": "The image uses its default single-node config only when you give no config at all. As soon as you override one setting, it drops all the defaults. Thus required KRaft settings, such as `process.roles`, `node.id`, the listeners and the controller quorum, are missing. The broker cannot start with a valid config. Give the full set of variables, best in a Compose file, or mount a complete `server.properties`."
+        },
+        {
+          "id": "k1.3.q.advertised-listener",
+          "q": "Kafka runs in Docker with `advertised.listeners=PLAINTEXT://localhost:9092`. A web UI in a second container connects to `kafka:9092`. What goes wrong, and how do you fix it?",
+          "a": "The bootstrap connection to `kafka:9092` works, so the UI gets the cluster metadata. The metadata says that the broker is at `localhost:9092`. Inside the UI container, `localhost` is the UI container itself, so all later requests fail or time out. The fix is a second listener. For example, advertise `PLAINTEXT://kafka:19092` for containers and `PLAINTEXT_HOST://localhost:9092` for the host. Then point the UI at `kafka:19092`."
+        },
+        {
+          "id": "k1.3.q.quorum-check",
+          "q": "How do you check the health of the KRaft quorum from the CLI, and what do you look at?",
+          "a": "Run `bin/kafka-metadata-quorum.sh --bootstrap-server localhost:9092 describe --status`. Look at these fields:\n- `LeaderId` and `LeaderEpoch`: the active controller and how often leadership changed.\n- `HighWatermark`: the last committed offset of the metadata log.\n- `MaxFollowerLag` and `MaxFollowerLagTimeMs`: how far the slowest voter is behind.\n- `CurrentVoters` and `CurrentObservers`: the controllers and the brokers.\n\n`describe --replication` shows the log end offset and lag of each node. A majority of the voters must be alive, so 3 controllers survive one failure."
+        },
+        {
+          "id": "k1.3.q.internal-rf",
+          "q": "What goes wrong if a single-node Compose file does not set `KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1`? And what goes wrong if a 3-node cluster keeps it at 1?",
+          "a": "- **One node with the default of 3:** Kafka cannot create the internal `__consumer_offsets` topic, because it needs 3 brokers for 3 replicas. Consumers with a group cannot find a group coordinator, so they cannot commit offsets. Even `kafka-console-consumer.sh` joins a generated group by default, so it waits too.\n- **Three nodes with 1:** each `__consumer_offsets` partition has only one copy. If that broker stops, the groups that use those partitions lose their coordinator until it comes back. If its disk dies, the committed offsets are gone.\n\nUse 1 only for one broker. Keep the default of 3 when you have 3 or more brokers."
+        },
+        {
+          "id": "k1.3.q.client-choice",
+          "q": "A team builds services in Java, Python and Go. Which Kafka client libraries do you suggest, and what do you check?",
+          "a": "- **Java:** `org.apache.kafka:kafka-clients` from the Kafka project. It gets every new feature first, and Kafka Streams also uses it.\n- **Python, Go and .NET:** the Confluent clients on top of librdkafka, a mature C library with idempotent and transactional producers.\n- **Other options:** pure-language clients from the Kafka wiki list. Check how active each project is.\n\nFor each client, check the supported KIPs, the release activity and the licence. Also check the minimum broker version: Kafka 4.0 brokers reject very old protocol versions."
+        }
+      ],
+      "explainers": [],
+      "practice": [
+        {
+          "id": "k1.3.pr.first-node",
+          "task": "Start one Kafka 4.4.0 node with the tarball or with `apache/kafka:4.4.0`. Create the topic `orders` with 3 partitions. Then run `kafka-topics.sh --describe` on it.",
+          "check": "The output shows `PartitionCount: 3` and `ReplicationFactor: 1`. Each of the 3 partitions has `Leader: 1`, `Replicas: 1` and `Isr: 1`."
+        },
+        {
+          "id": "k1.3.pr.keys-partitions",
+          "task": "Produce about 12 records with the keys `alice`, `bob` and `carol`. Use `--reader-property parse.key=true` and `--reader-property key.separator=:`. Then consume from the beginning with `--formatter-property print.key=true`, `print.partition=true` and `print.offset=true`.",
+          "check": "All records with the same key show the same partition. The offsets count up from 0 in each partition on its own. The sum of the latest offsets from `kafka-get-offsets.sh --bootstrap-server localhost:9092 --topic orders --time -1` equals the number of records you produced."
+        },
+        {
+          "id": "k1.3.pr.group-lag",
+          "task": "Consume `orders` with `--group report` until you read all records, then stop the consumer. Produce 5 more records. Run `kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group report`.",
+          "check": "The `LAG` column adds up to 5 over all partitions. After you run the consumer with the same group again, it prints only the 5 new records, and the lag goes back to 0."
+        },
+        {
+          "id": "k1.3.pr.quorum",
+          "task": "Start the 3-node `cluster/combined/plaintext` Compose file from the Kafka repository. Run `kafka-metadata-quorum.sh describe --status` with all three host ports as bootstrap servers. Stop the `LeaderId` container. Run the command again.",
+          "check": "Before the stop, `CurrentVoters` lists 3 voters. After the stop, a new `LeaderId` appears and topic commands still work. When you also stop a second node, the quorum loses its majority, and admin commands time out."
+        },
+        {
+          "id": "k1.3.pr.web-ui",
+          "task": "Add Kafbat UI to your Compose file. Point it at the internal listener of the broker, not `localhost`. Open `http://localhost:8080` and browse `orders`.",
+          "check": "The UI shows the topic with 3 partitions and the records with their keys. The partition of each key matches the console consumer output. The group `report` shows the same lag as the CLI."
+        }
+      ]
+    }
+  ]
+}

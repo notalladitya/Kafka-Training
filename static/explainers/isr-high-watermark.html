@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ISR, high watermark and min.insync.replicas</title>
+<link rel="icon" href="../favicon.svg">
+<script>
+  // Follow the theme that the reader chose on the course site, if any.
+  try { var t = localStorage.getItem("theme"); if (t === "dark" || t === "light") document.documentElement.setAttribute("data-theme", t); } catch (e) {}
+</script>
+<style>
+  :root { --bg:#ffffff; --fg:#1c1e21; --muted:#525860; --card:#f5f6f7; --border:#dadde1; --accent:#1d6b85; --accent-fg:#ffffff; --link:#1d6b85; --focus:#1d6b85; --btn2:#ebedf0; --btn2fg:#1c1e21; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg:#1b1b1d; --fg:#e3e3e3; --muted:#b4b8be; --card:#242526; --border:#444950; --accent:#5cc0dc; --accent-fg:#1b1b1d; --link:#5cc0dc; --focus:#5cc0dc; --btn2:#303846; --btn2fg:#e3e3e3; }
+  }
+  :root[data-theme="dark"] { --bg:#1b1b1d; --fg:#e3e3e3; --muted:#b4b8be; --card:#242526; --border:#444950; --accent:#5cc0dc; --accent-fg:#1b1b1d; --link:#5cc0dc; --focus:#5cc0dc; --btn2:#303846; --btn2fg:#e3e3e3; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width:960px; margin:0 auto; padding:16px; overflow-wrap:break-word; }
+  #caption code, li code, p code { overflow-wrap:anywhere; }
+  .back-link { display:inline-block; font-size:0.875rem; margin:4px 0 8px; }
+  h1 { font-size:1.5rem; margin:0.2em 0 0.4em; }
+  h2 { font-size:1.15rem; margin:1.4em 0 0.4em; }
+  p, li { max-width:72ch; }
+  .muted { color:var(--muted); font-size:0.9rem; }
+  svg { width:100%; height:auto; display:block; border:1px solid var(--border); border-radius:8px; }
+  .controls { display:flex; gap:8px; align-items:center; margin:12px 0 4px; flex-wrap:wrap; }
+  button { border:0; border-radius:6px; padding:8px 18px; font:600 1rem system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; cursor:pointer; }
+  #next { background:var(--accent); color:var(--accent-fg); }
+  #back { background:var(--btn2); color:var(--btn2fg); }
+  button:disabled { opacity:0.45; cursor:default; }
+  .keys { margin-left:auto; }
+  :focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+  #caption { background:var(--card); border:1px solid var(--border); border-left:3px solid var(--accent); border-radius:6px; padding:12px 14px; min-height:6.5em; }
+  table { border-collapse:collapse; margin:8px 0; font-size:0.95rem; display:block; overflow-x:auto; max-width:100%; }
+  th, td { border:1px solid var(--border); padding:4px 10px; text-align:left; }
+  th { background:var(--card); }
+  @media (max-width:480px) { table { font-size:0.85rem; } th, td { padding:4px 6px; } td code { word-break:break-all; } }
+  code { font-family: ui-monospace, Consolas, monospace; font-size:0.92em; }
+  a { color:var(--link); }
+  /* SVG: the SVG keeps its white background in both themes. */
+  .t { font:14px system-ui, sans-serif; fill:#1c1e21; }
+  .t.small { font-size:12px; fill:#4a4f57; }
+  .t.bold { font-weight:700; }
+  .t.on { fill:#1d6b85; font-weight:700; }
+  .t.bad { fill:#b3261e; font-weight:700; }
+</style>
+</head>
+<body>
+<main>
+  <a class="back-link" href="../k1-2">Back to the course</a>
+  <h1>ISR, high watermark and <code>min.insync.replicas</code></h1>
+  <p class="muted">Sources: the Apache Kafka 4.4 docs, <a href="https://kafka.apache.org/44/design/design/">Design: Replication</a>, <a href="https://kafka.apache.org/44/configuration/broker-configs/">Broker configs</a> and <a href="https://kafka.apache.org/44/operations/eligible-leader-replicas/">Eligible Leader Replicas</a>, and the Kafka 4.4.0 source: <a href="https://github.com/apache/kafka/blob/4.4.0/core/src/main/scala/kafka/cluster/Partition.scala"><code>Partition.scala</code></a> (<code>maybeIncrementLeaderHW</code>, <code>appendRecordsToLeader</code>). Checked on 2026-12-21.</p>
+
+  <p>One partition has replication factor 3: broker 1 is the leader, and brokers 2 and 3 are followers. The topic has <code>min.insync.replicas=2</code>. Each box is one record at one offset. A <b>blue</b> box is committed: it is below the <b>high watermark</b> (HW), so consumers can read it. An <b>orange</b> box is in the log, but it is not committed yet. Use <b>Next</b> to step through.</p>
+
+  <svg id="diagram" viewBox="0 0 900 540" role="img" aria-labelledby="svgTitle">
+    <title id="svgTitle">Three replicas of one partition, with the high watermark, the ISR, and the result of each produce request</title>
+    <rect x="0" y="0" width="900" height="540" fill="#ffffff"/>
+    <g id="dyn"></g>
+  </svg>
+
+  <div class="controls">
+    <button id="back" type="button">Back</button>
+    <button id="next" type="button">Next</button>
+    <span class="muted" id="count"></span>
+    <span class="muted keys">You can also use the left and right arrow keys.</span>
+  </div>
+  <div id="caption" aria-live="polite"></div>
+
+  <h2>The rules in the diagram</h2>
+  <ul>
+    <li>The leader moves the HW to the smallest log end offset of the replicas in the ISR. A follower tells the leader its position with the offset in its next fetch request.</li>
+    <li>Since KIP-966, the HW cannot move while the ISR is smaller than <code>min.insync.replicas</code>. The Kafka 4.4.0 source applies this rule to every write, also with <code>acks=1</code>. The effective minimum is the smaller of <code>min.insync.replicas</code> and the replication factor.</li>
+    <li>With <code>acks=all</code>, the leader rejects a write with <code>NotEnoughReplicas</code> when the ISR is too small. It replies with success only after the HW passes the record.</li>
+    <li>The leader removes a follower from the ISR when the follower does not catch up for <code>replica.lag.time.max.ms</code>. The controller removes a broker from the ISR when the broker misses heartbeats for <code>broker.session.timeout.ms</code>. A follower rejoins the ISR when its log reaches the HW of the leader. The controller stores each new ISR in the metadata log.</li>
+    <li>A replica in the ISR has all committed records. Thus the controller elects a new leader from the ISR, and no committed record is lost.</li>
+  </ul>
+  <table>
+    <tr><th>Setting</th><th>Where</th><th>Default in Kafka 4.4</th></tr>
+    <tr><td><code>replica.lag.time.max.ms</code></td><td>broker</td><td>30000 (30 s)</td></tr>
+    <tr><td><code>broker.session.timeout.ms</code></td><td>controller</td><td>9000 (9 s)</td></tr>
+    <tr><td><code>min.insync.replicas</code></td><td>topic or cluster</td><td>1</td></tr>
+    <tr><td><code>acks</code></td><td>producer</td><td><code>all</code></td></tr>
+    <tr><td><code>unclean.leader.election.enable</code></td><td>topic or cluster</td><td><code>false</code></td></tr>
+  </table>
+  <p class="muted">Not shown: leader epochs and log truncation after a leader change, the temporary lower HW on a new leader, and the full rules for Eligible Leader Replicas (ELR). ELR is on by default for new clusters from Kafka 4.1. With ELR, the controller also tracks replicas outside the ISR that still have all records up to the HW, and it can elect one of them.</p>
+</main>
+
+<script>
+(function () {
+  // State of each step: log length of brokers 1-3, role of each broker, high watermark, ISR, producer and consumer notes.
+  var steps = [
+    { logs:[4,4,4], st:["leader","in sync","in sync"], hw:4, isr:[1,2,3],
+      prod:"", cons:"Consumers can read offsets 0 to 3.",
+      text:"<b>Start.</b> All three replicas have offsets 0 to 3, and all three are in the ISR (in-sync replicas). The HW is 4: consumers can read every offset below it. The ISR has 3 members, so it meets <code>min.insync.replicas=2</code>." },
+    { logs:[5,4,4], st:["leader","in sync","in sync"], hw:4, isr:[1,2,3],
+      prod:"acks=all: record 4 waits for the ISR", cons:"Consumers can read offsets 0 to 3.",
+      text:"<b>Write.</b> A producer with <code>acks=all</code> sends a record. Only the leader accepts writes. It appends the record at offset 4. The record is not committed yet, so consumers cannot read it, and the producer waits." },
+    { logs:[5,5,5], st:["leader","in sync","in sync"], hw:4, isr:[1,2,3],
+      prod:"acks=all: record 4 waits for the ISR", cons:"Consumers can read offsets 0 to 3.",
+      text:"<b>Fetch.</b> Followers pull records from the leader, like consumers. Both followers fetch from offset 4 and copy the record. The leader does not know this yet, so the HW stays at 4." },
+    { logs:[5,5,5], st:["leader","in sync","in sync"], hw:5, isr:[1,2,3],
+      prod:"acks=all: record 4 acknowledged", cons:"Consumers can read offsets 0 to 4.",
+      text:"<b>Commit.</b> The next fetch of each follower asks for offset 5. Thus the leader knows that all ISR members have offset 4. It moves the HW to 5 and sends the success reply to the producer." },
+    { logs:[7,7,5], st:["leader","in sync","slow: no fetch"], hw:5, isr:[1,2,3],
+      prod:"acks=all: records 5 and 6 wait", cons:"Consumers can read offsets 0 to 4.",
+      text:"<b>A slow follower.</b> Broker 3 stops its fetches, for example because of a long garbage collection pause or a slow disk. The leader writes offsets 5 and 6, and broker 2 copies them. Broker 3 is still in the ISR, so the HW cannot move, and the producer waits." },
+    { logs:[7,7,5], st:["leader","in sync","out of sync"], hw:7, isr:[1,2],
+      prod:"acks=all: records 5 and 6 acknowledged", cons:"Consumers can read offsets 0 to 6.",
+      text:"<b>ISR shrink.</b> Broker 3 does not catch up for <code>replica.lag.time.max.ms</code> (default 30 s). The leader asks the controller to remove broker 3 from the ISR, and the controller stores the new ISR. The ISR is now [1, 2]. The HW moves to 7, and the waiting writes succeed." },
+    { logs:[7,7,5], st:["leader","offline","out of sync"], hw:7, isr:[1],
+      prod:"", cons:"Consumers can read offsets 0 to 6.",
+      text:"<b>Below the minimum.</b> Broker 2 crashes. Its heartbeats to the controller stop, and after <code>broker.session.timeout.ms</code> (default 9 s) the controller fences the broker and removes it from the ISR. The ISR is now [1]. One member is less than <code>min.insync.replicas=2</code>." },
+    { logs:[8,7,5], st:["leader","offline","out of sync"], hw:7, isr:[1], bad:true,
+      prod:"acks=all: rejected (NotEnoughReplicas). acks=1: record 7 acknowledged", cons:"Consumers can read offsets 0 to 6 only.",
+      text:"<b>Writes below the minimum.</b> A producer with <code>acks=all</code> gets the error <code>NotEnoughReplicas</code>, and the leader does not write. A producer with <code>acks=1</code> gets success after the leader writes offset 7. But the HW cannot move while the ISR is below the minimum, so consumers do not see offset 7." },
+    { logs:[8,7,7], st:["leader","offline","in sync"], hw:7, isr:[1,3],
+      prod:"acks=all: the leader accepts writes again", cons:"Consumers can read offsets 0 to 6 only.",
+      text:"<b>ISR expand.</b> Broker 3 starts to fetch again and copies offsets 5 and 6. Its log now reaches the HW (7), so it has all committed records. The leader asks the controller to add it back. The ISR is [1, 3], which meets the minimum. The HW stays at 7, because broker 3 does not have offset 7 yet." },
+    { logs:[8,7,8], st:["leader","offline","in sync"], hw:8, isr:[1,3],
+      prod:"acks=all: writes succeed again", cons:"Consumers can read offsets 0 to 7.",
+      text:"<b>The HW moves again.</b> Broker 3 copies offset 7, and its next fetch asks for offset 8. Now all ISR members have offset 7, and the ISR meets the minimum. The leader moves the HW to 8, and consumers can read offset 7." },
+    { logs:[8,7,8], st:["offline","offline","leader"], hw:8, isr:[3],
+      prod:"Producers wait for the new leader", cons:"Consumers can read offsets 0 to 7 from broker 3.",
+      text:"<b>Leader failure.</b> Broker 1 crashes. The controller elects a new leader from the ISR: broker 3. Broker 3 has every committed record, so no committed record is lost. The ISR is now [3], below the minimum, so <code>acks=all</code> writes fail until a second replica catches up." },
+    { logs:[8,7,8], st:["offline","restarted","offline"], hw:8, isr:[3], bad:true,
+      prod:"No leader: the partition is offline", cons:"Unclean election would lose offset 7.",
+      text:"<b>Unclean leader election.</b> Now broker 3 also fails, and only broker 2 comes back. Broker 2 does not have offset 7. With <code>unclean.leader.election.enable=false</code> (the default), the partition stays offline and waits for a safe replica. With <code>true</code>, broker 2 becomes leader, and committed offset 7 is lost for good." }
+  ];
+
+  var NS = "http://www.w3.org/2000/svg";
+  var dyn = document.getElementById("dyn");
+  var X0 = 250, CW = 56, CH = 44, ROWY = [60, 160, 260], CELLS = 10;
+
+  function el(name, attrs, text) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (text !== undefined) e.textContent = text;
+    dyn.appendChild(e);
+    return e;
+  }
+
+  function draw(s) {
+    while (dyn.firstChild) dyn.removeChild(dyn.firstChild);
+    for (var b = 0; b < 3; b++) {
+      var y = ROWY[b], role = s.st[b];
+      var down = role === "offline";
+      var inIsr = s.isr.indexOf(b + 1) >= 0;
+      el("text", { x: 20, y: y + 20, "class": "t bold" }, "Broker " + (b + 1));
+      el("text", { x: 20, y: y + 38, "class": role === "leader" ? "t on" : (down || role.indexOf("out") === 0 || role.indexOf("slow") === 0 ? "t bad" : "t small") }, role);
+      el("text", { x: 150, y: y + 28, "class": inIsr ? "t on" : "t small" }, inIsr ? "in ISR" : "not in ISR");
+      for (var c = 0; c < CELLS; c++) {
+        var has = c < s.logs[b];
+        var committed = has && c < s.hw;
+        var fill = !has ? "#ffffff" : (committed ? "#cfe3ea" : "#fde3c4");
+        var stroke = !has ? "#c3c7cd" : (committed ? "#1d6b85" : "#b26a00");
+        el("rect", { x: X0 + c * CW, y: y, width: CW - 4, height: CH, rx: 4, fill: fill, stroke: stroke, "stroke-width": has ? 2 : 1, opacity: down ? 0.45 : 1 });
+        el("text", { x: X0 + c * CW + (CW - 4) / 2, y: y + 28, "text-anchor": "middle", "class": "t", opacity: has ? (down ? 0.5 : 1) : 0.35 }, String(c));
+      }
+    }
+    // High watermark line
+    var hx = X0 + s.hw * CW - 2;
+    el("line", { x1: hx, y1: 45, x2: hx, y2: 320, stroke: "#1d6b85", "stroke-width": 3, "stroke-dasharray": "8 5" });
+    el("text", { x: hx, y: 38, "text-anchor": "middle", "class": "t on" }, "HW = " + s.hw);
+    // Status panel
+    el("line", { x1: 20, y1: 345, x2: 880, y2: 345, stroke: "#dadde1", "stroke-width": 1 });
+    el("text", { x: 20, y: 375, "class": "t bold" }, "ISR = [" + s.isr.join(", ") + "]");
+    var below = s.isr.length < 2;
+    el("text", { x: 200, y: 375, "class": below ? "t bad" : "t" }, "min.insync.replicas = 2" + (below ? "  (ISR is below the minimum)" : "  (met)"));
+    el("text", { x: 20, y: 415, "class": "t bold" }, "Producer:");
+    el("text", { x: 110, y: 415, "class": s.bad ? "t bad" : "t" }, s.prod || "no write in this step");
+    el("text", { x: 20, y: 450, "class": "t bold" }, "Consumers:");
+    el("text", { x: 110, y: 450, "class": "t" }, s.cons);
+    // Legend
+    el("rect", { x: 20, y: 490, width: 22, height: 18, rx: 3, fill: "#cfe3ea", stroke: "#1d6b85", "stroke-width": 2 });
+    el("text", { x: 50, y: 504, "class": "t small" }, "committed (below the HW)");
+    el("rect", { x: 250, y: 490, width: 22, height: 18, rx: 3, fill: "#fde3c4", stroke: "#b26a00", "stroke-width": 2 });
+    el("text", { x: 280, y: 504, "class": "t small" }, "in the log, not committed");
+    el("rect", { x: 480, y: 490, width: 22, height: 18, rx: 3, fill: "#ffffff", stroke: "#c3c7cd", "stroke-width": 1 });
+    el("text", { x: 510, y: 504, "class": "t small" }, "empty");
+  }
+
+  var i = 0;
+  var back = document.getElementById("back"), next = document.getElementById("next");
+  var cap = document.getElementById("caption"), count = document.getElementById("count");
+  function show() {
+    draw(steps[i]);
+    cap.innerHTML = steps[i].text;
+    count.textContent = "Step " + (i + 1) + " of " + steps.length;
+    back.disabled = i === 0;
+    next.disabled = i === steps.length - 1;
+  }
+  back.addEventListener("click", function () { if (i > 0) { i--; show(); } });
+  next.addEventListener("click", function () { if (i < steps.length - 1) { i++; show(); } });
+  document.addEventListener("keydown", function (e) {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.target.closest && e.target.closest("input, textarea, select, [contenteditable]")) return;
+    if (e.key === "ArrowRight") { e.preventDefault(); next.click(); }
+    if (e.key === "ArrowLeft") { e.preventDefault(); back.click(); }
+  });
+  show();
+})();
+</script>
+</body>
+</html>
