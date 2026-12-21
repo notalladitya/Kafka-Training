@@ -1,0 +1,1849 @@
+{
+  "id": "k3",
+  "title": "Phase 3: Data and schemas",
+  "topics": [
+    {
+      "id": "k3.1",
+      "title": "Serialization: JSON, Avro and Protobuf",
+      "before": [
+        "k2.1",
+        "k2.3"
+      ],
+      "plain": "Serialization works like packing goods into boxes for a truck. The truck (Kafka) moves the boxes and does not open them. The sender and the receiver must agree on how to pack and unpack each box.",
+      "subtopics": [
+        {
+          "id": "k3.1.sub.bytes-serdes",
+          "label": "Bytes and serdes",
+          "details": "A producer uses a serializer to turn an object into bytes. The Apache Kafka broker stores the key and value as bytes without checking their application format. A consumer uses a deserializer to turn bytes back into an object. A serde pairs a serializer and a deserializer for one type.\n\nIn Java, set `key.serializer` and `value.serializer` on the producer. Set `key.deserializer` and `value.deserializer` on the consumer. The `configure(configs, isKey)` method tells each class which part it handles. A `Serializer<T>` implements `serialize(topic, data)`. Both `serialize` and `deserialize` also have forms that accept headers, the metadata on a record.\n\nThe package `org.apache.kafka.common.serialization` has serdes for `String`, `byte[]`, `ByteBuffer`, `Bytes`, `Short`, `Integer`, `Long`, `Float`, `Double`, `Boolean`, `UUID`, `Void` and `List`. `IntegerSerializer` writes four bytes in big-endian order, with the most significant byte first. `StringSerializer` uses UTF-8 by default. `UUIDSerializer` writes the 36-character text form. Kafka recommends that serializers return `null` for a `null` input."
+        },
+        {
+          "id": "k3.1.sub.key-bytes",
+          "label": "Key bytes and partitioning",
+          "details": "By default, the Java producer hashes the key bytes when you supply a key and leave the partition unset. K2.1 shows the formula. Two encodings of the same customer ID can go to different partitions. Kafka guarantees order only within a partition. Log compaction (K3.3) treats different byte sequences as separate keys even if both reach the same partition.\n\nFor example, the JSON objects `{\"id\":42}` and `{\"id\": 42}` describe the same customer. One space changes the bytes. Field order and character escapes can change them too. A schema describes the structure of data. If the serializer puts a schema ID before the key data, a new ID also changes the key bytes.\n\nChoose a stable key type such as a string or a long. Check that all producers write identical bytes for the same key and use the same partitioning rule. Before you change a key format, plan how to handle records that still use the old bytes."
+        },
+        {
+          "id": "k3.1.sub.json",
+          "label": "JSON and JSON Schema",
+          "details": "JSON (JavaScript Object Notation) represents data as text. Each object includes its field names, which can increase record size. JSON has one number type and no type for raw binary data. Plain JSON imposes no schema, so a producer can change the shape of the data and break consumers.\n\nJSON Schema can specify field types, required fields and value ranges. The data itself stays in JSON. To make the Confluent JSON Schema serializer reject invalid data, set `json.fail.invalid.schema=true`. The default is `false`.\n\nBy default, JSON Schema allows extra properties (`additionalProperties` is `true`). A producer could already use an undeclared field for text. A new schema that requires a number in that field could reject old records. K3.2 covers compatibility rules."
+        },
+        {
+          "id": "k3.1.sub.avro",
+          "label": "Apache Avro",
+          "details": "Apache Avro supports binary and JSON encodings. You can write the schema in JSON. In binary Avro, record fields follow schema order without field names or field tags. Avro maps signed integers to nonnegative numbers with zig-zag encoding. It then writes each number as a variable-length integer (varint), so small magnitudes take fewer bytes.\n\nTo decode binary data, the reader needs the schema that the writer used. The reader can also supply its own schema. Avro matches record fields by name and ignores extra fields in the writer schema. If the writer schema lacks a field, Avro uses the default from the reader schema. Without that default, the read fails.\n\nA union allows a choice of types. With `[\"null\", \"long\"]`, the writer encodes the branch index even for `null`. A default does not let the writer omit the field. A logical type gives a base type extra meaning, such as `date` on an `int`. In Java, `GenericRecord` lets you use a schema without generating classes."
+        },
+        {
+          "id": "k3.1.sub.protobuf",
+          "label": "Protocol Buffers",
+          "details": "Protocol Buffers (Protobuf) is a binary format from Google. You define messages in a `.proto` file and can generate classes with the `protoc` compiler. Each field has a number. A tag combines that number with a wire type that tells the parser how to read or skip the data. Protobuf can pack several numbers from a repeated field under one tag.\n\nField numbers 1 to 15 take one byte for the tag. The binary format omits field names, but a rename can break source code or JSON readers. Keep field numbers stable. Mark the number and name of a deleted field as `reserved`.\n\nProto3 readers can skip unknown fields and preserve them when they write the message again. Conversion to JSON or a copy of only the known fields loses those unknown fields. Some proto3 fields use implicit presence, so the reader cannot distinguish an absent field from its default value. The writer omits such a field when it holds its default, such as zero."
+        },
+        {
+          "id": "k3.1.sub.compare",
+          "label": "Size, speed and compression",
+          "details": "Martin Kleppmann encodes one person record in three ways. Compact JSON takes 82 bytes, Protobuf takes 33 bytes and binary Avro takes 32 bytes. These counts exclude Kafka metadata and any prefix that identifies the schema.\n\nThe producer compresses whole batches when you enable compression (K2.1). Repeated JSON field names can compress well within a batch. The consumer must still decompress the batch and parse each record. Compare compressed sizes and CPU time with your own data and batch sizes.\n\nYou can read plain JSON with a text viewer. To interpret binary Avro, a tool needs the writer schema. A Protobuf tool needs the message definition to show field names and interpret the values."
+        },
+        {
+          "id": "k3.1.sub.wire-format",
+          "label": "Schema registry wire format",
+          "details": "A schema registry stores schemas and assigns each one an ID. The wire format specifies how the serializer arranges the bytes. By default, Confluent serializers add a prefix to each non-null key or value they encode. Byte 0 is a format marker (the magic byte) with value 0. Bytes 1 to 4 hold the schema ID in big-endian order.\n\nFor Protobuf, a list of indexes follows the ID. It selects a message type from the `.proto` file. The serialized data comes after the prefix. A deserializer can use the ID to look up the writer schema and cache it for later records.\n\nSince Confluent Platform 8.1.1, serializers can put a 16-byte schema identifier (GUID) in a header instead. Deserializers from that release check the header first and then the payload prefix. Avro also defines a separate encoding for a single object. Its prefix starts with `C3 01` and an 8-byte fingerprint that identifies the schema. K3.2 covers registries in depth."
+        },
+        {
+          "id": "k3.1.sub.deser-errors",
+          "label": "Deserialization errors",
+          "details": "A deserialization error occurs when a consumer cannot decode the bytes. Common causes include a wrong deserializer, an unexpected format or a missing schema. A mismatch can also produce a wrong value without an error. The first practice task shows both outcomes.\n\nIn the Java consumer, `poll()` can throw `RecordDeserializationException`. It identifies the partition, the offset and whether the key or value failed. The consumer retries the record on a later poll. A record that fails every time is a poison pill. K2.4 shows how to save it and move past it.\n\nOn the producer side, `send()` can throw `SerializationException` before the record reaches the broker. On the consumer side, a Confluent deserializer that expects a prefix can report `Unknown magic byte!` for plain JSON. The first byte of a JSON object is often `{`, which has the value `0x7B`."
+        },
+        {
+          "id": "k3.1.sub.headers",
+          "label": "Headers for metadata",
+          "details": "A record header is a key-value pair outside the key and the value. The header key is a string, and the header value is a byte array or `null`. Kafka 0.11 added headers (KIP-82). A record can have several headers with the same key, and Kafka keeps their order.\n\nHeaders can hold a content type, a schema version or a trace ID. A trace ID tracks a request across services. Routers and tracing tools can read them without parsing the value. A serializer receives the headers and can add its own, as the schema GUID format does.\n\nKeep business data in the value. The default partitioner and log compaction use the key bytes and ignore headers. Headers count toward the record size and toward `max.request.size`."
+        }
+      ],
+      "links": {
+        "basic": [
+          {
+            "id": "k3.1.link.event-serializer",
+            "title": "Event Serializer",
+            "url": "https://developer.confluent.io/patterns/event/event-serializer/",
+            "source": "Confluent Developer (Data Streaming Patterns)",
+            "type": "article",
+            "date": "no date on page (checked 2026-12-22)",
+            "visual": "diagram",
+            "about": "A diagram and a currency trade example show how a producer writes an event. The article gives an Avro schema and compares Avro, JSON and Protobuf. It explains why a registry can help. The Java sketch omits the serializer settings and uses `long` where Java generics need `Long`.",
+            "covers": [
+              "Bytes and serdes",
+              "Apache Avro",
+              "Protocol Buffers"
+            ]
+          },
+          {
+            "id": "k3.1.link.kafka101-schema-registry",
+            "title": "Confluent Schema Registry (Apache Kafka 101)",
+            "url": "https://developer.confluent.io/courses/apache-kafka/schema-registry/",
+            "source": "Confluent Developer (Apache Kafka 101, Tim Berglund and Gilles Philippart)",
+            "type": "video",
+            "date": "no date on page (checked 2026-12-22)",
+            "visual": "video",
+            "about": "A 9-minute video with a transcript. It explains why consumers need the schema of the data. The producer puts a schema ID in each message, and the consumer looks it up. It names Avro, Protobuf and JSON Schema. It does not show the byte layout or the encodings. K3.2 covers the compatibility rules that it mentions.",
+            "covers": [
+              "Schema registry wire format"
+            ]
+          },
+          {
+            "id": "k3.1.link.why-avro",
+            "title": "Why Avro for Kafka Data?",
+            "url": "https://www.confluent.io/blog/avro-kafka-data/",
+            "source": "Confluent blog (Jay Kreps)",
+            "type": "article",
+            "date": "2015-02-25",
+            "visual": "",
+            "about": "Jay Kreps explains how schemas help teams agree on field meanings and change records safely. He describes how Avro saves space and how tools can read it without generated classes. He mentions Protocol Buffers briefly and does not cover JSON Schema.",
+            "covers": [
+              "JSON and JSON Schema",
+              "Apache Avro",
+              "Size, speed and compression"
+            ]
+          },
+          {
+            "id": "k3.1.link.streams-datatypes",
+            "title": "Data Types and Serialization (Kafka Streams developer guide)",
+            "url": "https://kafka.apache.org/44/streams/developer-guide/datatypes/",
+            "source": "Apache Kafka docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "The guide shows how to set default serdes in Kafka Streams and how to build a custom serde. Its table lists some built-in types in `kafka-clients` 4.4.0. See the `Serdes` reference for the full list, including `Short` and `Float`. The guide does not explain Avro or Protobuf encoding.",
+            "covers": [
+              "Bytes and serdes"
+            ]
+          }
+        ],
+        "moderate": [
+          {
+            "id": "k3.1.link.kleppmann-schema-evolution",
+            "title": "Schema evolution in Avro, Protocol Buffers and Thrift",
+            "url": "https://martin.kleppmann.com/2012/12/05/schema-evolution-in-avro-protocol-buffers-thrift.html",
+            "source": "Martin Kleppmann's blog",
+            "type": "article",
+            "date": "2012-12-05",
+            "visual": "diagram",
+            "about": "Diagrams show one record byte by byte in Protobuf (33 bytes) and Avro (32 bytes). Compact JSON takes 82 bytes. The article explains field numbers, Avro unions and how readers use the schema that the writer used. The Protobuf example uses `required`, which proto3 does not support. The article does not cover Kafka.",
+            "covers": [
+              "Apache Avro",
+              "Protocol Buffers",
+              "Size, speed and compression"
+            ]
+          },
+          {
+            "id": "k3.1.link.conduktor-avro-protobuf-json-schema",
+            "title": "Avro vs Protobuf vs JSON Schema: Kafka Serialization Compared (2026)",
+            "url": "https://www.conduktor.io/glossary/avro-vs-protobuf-vs-json-schema",
+            "source": "Conduktor glossary",
+            "type": "article",
+            "date": "2026-01-24, changed 2026-10-20",
+            "visual": "diagram",
+            "about": "The article compares three schemas for user data. It explains Avro schema resolution, Protobuf field numbers and JSON Schema validation. It gives no benchmark for the size estimates or the diagram’s speed ranking. Use the examples to compare schemas and measure size with your own records.",
+            "covers": [
+              "JSON and JSON Schema",
+              "Apache Avro",
+              "Protocol Buffers",
+              "Size, speed and compression"
+            ]
+          },
+          {
+            "id": "k3.1.link.sr101-schema-formats",
+            "title": "Working with Schema Formats (Schema Registry 101)",
+            "url": "https://developer.confluent.io/courses/schema-registry/schema-formats/",
+            "source": "Confluent Developer (Schema Registry 101, Danica Fine)",
+            "type": "video",
+            "date": "no date on page (checked 2026-12-22)",
+            "visual": "video",
+            "about": "This 5-minute video and transcript compare Avro and Protobuf collections, enums, default values and generated Java objects. The presenter advises against changing the order of Protobuf fields. You can reorder field declarations if you keep their numbers and types. The video does not show the binary encoding.",
+            "covers": [
+              "Apache Avro",
+              "Protocol Buffers"
+            ]
+          },
+          {
+            "id": "k3.1.link.proto3-guide",
+            "title": "Language Guide (proto 3)",
+            "url": "https://protobuf.dev/programming-guides/proto3/",
+            "source": "Protocol Buffers docs (Google)",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "The official guide to `.proto` files. Read the sections on field numbers, deleting fields with `reserved`, unknown fields, and updating a message type. It explains which changes are safe for the wire format. It does not cover Kafka.",
+            "covers": [
+              "Protocol Buffers"
+            ]
+          },
+          {
+            "id": "k3.1.link.confluent-poison-pill",
+            "title": "Spring for Apache Kafka – Beyond the Basics: Can Your Kafka Consumers Handle a Poison Pill?",
+            "url": "https://www.confluent.io/blog/spring-kafka-can-your-kafka-consumers-handle-a-poison-pill/",
+            "source": "Confluent blog (Tim van Baarsen, ING)",
+            "type": "article",
+            "date": "2020-06-30",
+            "visual": "diagram",
+            "about": "Explains serialization and deserialization, then shows how a record in the wrong format blocks a Spring Kafka consumer in a loop. It fixes this with Spring's `ErrorHandlingDeserializer`. The code uses 2020 versions of Spring Kafka, and it does not show the plain Java `RecordDeserializationException`.",
+            "covers": [
+              "Bytes and serdes",
+              "Deserialization errors"
+            ]
+          },
+          {
+            "id": "k3.1.link.confluent-forum-key-gotchas",
+            "title": "Partitioning gotchas -- Don't use Avro, Json, or Protobuf for keys and be aware of client hashing differences",
+            "url": "https://forum.confluent.io/t/partitioning-gotchas-dont-use-avro-json-or-protobuf-for-keys-and-be-aware-of-client-hashing-differences/2718",
+            "source": "Confluent Community forum (chuck-confluent and replies)",
+            "type": "article",
+            "date": "2021-09-13",
+            "visual": "",
+            "about": "The author explains how changes to field order or a schema can change key bytes. The post recommends simple keys and compares the default hash algorithms of Java and librdkafka. It does not show the bytes. The setting `auto.register.schemas=false` alone cannot guarantee stable keys.",
+            "covers": [
+              "Key bytes and partitioning"
+            ]
+          }
+        ],
+        "expert": [
+          {
+            "id": "k3.1.link.protobuf-encoding",
+            "title": "Encoding (Protocol Buffers)",
+            "url": "https://protobuf.dev/programming-guides/encoding/",
+            "source": "Protocol Buffers docs (Google)",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "The guide decodes `08 96 01` step by step. It explains varints, field tags and the ZigZag encoding for `sint32` and `sint64`. It also covers packed fields and repeated values. It uses text notation and does not cover the Kafka record format.",
+            "covers": [
+              "Protocol Buffers"
+            ]
+          },
+          {
+            "id": "k3.1.link.avro-spec",
+            "title": "Specification (Apache Avro 1.12.0)",
+            "url": "https://avro.apache.org/docs/1.12.0/specification/",
+            "source": "Apache Avro docs",
+            "type": "reference",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "Read ‘Binary Encoding’ for integers and unions and ‘Schema Resolution’ for reader defaults and type changes. The specification also explains logical types and the prefix for a single Avro object. It does not describe the Confluent prefix.",
+            "covers": [
+              "Apache Avro",
+              "Schema registry wire format"
+            ]
+          },
+          {
+            "id": "k3.1.link.confluent-serdes-wire-format",
+            "title": "Formats, Serializers, and Deserializers for Schema Registry on Confluent Platform",
+            "url": "https://docs.confluent.io/platform/current/schema-registry/fundamentals/serdes-develop/index.html",
+            "source": "Confluent docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "The wire format tables show the version byte, the 4-byte schema ID and the Protobuf message indexes. They also show the header format with a 16-byte identifier. Read the migration steps to see which clients to upgrade first. The page covers Confluent clients only.",
+            "covers": [
+              "Schema registry wire format"
+            ]
+          },
+          {
+            "id": "k3.1.link.confluent-json-schema-serdes",
+            "title": "JSON Schema Serializer and Deserializer for Schema Registry on Confluent Platform",
+            "url": "https://docs.confluent.io/platform/current/schema-registry/fundamentals/serdes-develop/serdes-json.html",
+            "source": "Confluent docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "Shows the JSON Schema serializer and deserializer, the setting `json.fail.invalid.schema` (default `false`), and the open, closed and partially open content models. It explains how `additionalProperties` affects compatibility. It covers Confluent clients only.",
+            "covers": [
+              "JSON and JSON Schema"
+            ]
+          },
+          {
+            "id": "k3.1.link.kafka-message-format",
+            "title": "Message Format (Kafka 4.4 implementation docs)",
+            "url": "https://kafka.apache.org/44/implementation/message-format/",
+            "source": "Apache Kafka docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "The record layout shows the lengths of the key and value, their bytes and the header list. The page explains which parts of a header can be `null` and how Kafka preserves header order. It does not specify an application format for the key or value.",
+            "covers": [
+              "Bytes and serdes",
+              "Headers for metadata"
+            ]
+          },
+          {
+            "id": "k3.1.link.record-deserialization-exception",
+            "title": "RecordDeserializationException (kafka 4.4.0 API)",
+            "url": "https://kafka.apache.org/44/javadoc/org/apache/kafka/common/errors/RecordDeserializationException.html",
+            "source": "Apache Kafka docs (Javadoc)",
+            "type": "reference",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "The exception that the consumer throws when a deserializer fails. It lists the methods `origin()`, `topicPartition()`, `offset()`, `keyBuffer()`, `valueBuffer()` and `headers()`. It does not explain how to recover. K2.4 covers recovery.",
+            "covers": [
+              "Deserialization errors"
+            ]
+          },
+          {
+            "id": "k3.1.link.kip-82",
+            "title": "KIP-82 - Add Record Headers",
+            "url": "https://cwiki.apache.org/confluence/spaces/KAFKA/pages/65871723/KIP-82+-+Add+Record+Headers",
+            "source": "Apache Kafka KIP (cwiki)",
+            "type": "reference",
+            "date": "adopted for Kafka 0.11.0.0 (checked 2026-12-22)",
+            "visual": "",
+            "about": "The proposal explains why metadata in a key can disrupt compaction. A wrapper around a value would also prevent the use of `null` for a deletion. The proposal covers routing, tracing and audit data. See the current API for implementation details.",
+            "covers": [
+              "Headers for metadata"
+            ]
+          }
+        ],
+        "more": [
+          {
+            "id": "k3.1.link.serdes-javadoc",
+            "title": "Serdes (kafka 4.4.0 API)",
+            "url": "https://kafka.apache.org/44/javadoc/org/apache/kafka/common/serialization/Serdes.html",
+            "source": "Apache Kafka docs (Javadoc)",
+            "type": "reference",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "The `Serdes` class lists the built-in types and the factory method `serdeFrom(serializer, deserializer)` for custom types. The reference does not explain the byte formats.",
+            "covers": [
+              "Bytes and serdes"
+            ]
+          },
+          {
+            "id": "k3.1.link.json-schema-about",
+            "title": "What is a schema? (Understanding JSON Schema)",
+            "url": "https://json-schema.org/understanding-json-schema/about",
+            "source": "JSON Schema docs",
+            "type": "tutorial",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "Two JSON objects describe the same person in different ways. A schema fragment specifies the structure of the second object. The page does not cover Kafka or serialization.",
+            "covers": [
+              "JSON and JSON Schema"
+            ]
+          },
+          {
+            "id": "k3.1.link.avro-key-copartition",
+            "title": "Tracking the Root Cause of a Topic Co-Partition Issue",
+            "url": "https://nicholas.ren/2020/05/18/avro-key-co-partition-issue.html",
+            "source": "Xiaojun Ren's blog",
+            "type": "article",
+            "date": "2020-05-18",
+            "visual": "diagram",
+            "about": "A diagram traces the key bytes from an Avro serializer to the partitioner after a Kafka Streams join missed a match. The post does not establish why the schema IDs differed. Separate subjects alone do not explain it. Identical schemas can share an ID across subjects in the same registry context.",
+            "covers": [
+              "Key bytes and partitioning"
+            ]
+          },
+          {
+            "id": "k3.1.link.avro-getting-started-java",
+            "title": "Getting Started (Java) (Apache Avro 1.12.0)",
+            "url": "https://avro.apache.org/docs/1.12.0/getting-started-java/",
+            "source": "Apache Avro docs",
+            "type": "tutorial",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "The tutorial defines an Avro schema and reads and writes records with and without generated classes. It uses Avro files that contain the schema. It does not cover Kafka or the Confluent prefix.",
+            "covers": [
+              "Apache Avro"
+            ]
+          },
+          {
+            "id": "k3.1.link.clear-street-protobuf",
+            "title": "Switching to Protobuf (from Avro) on Kafka",
+            "url": "https://www.clearstreet.io/news/blog/switching-to-protobuf-from-avro-on-kafka",
+            "source": "Clear Street engineering blog",
+            "type": "article",
+            "date": "2023-01-27",
+            "visual": "diagram",
+            "about": "Clear Street moved Kafka events from Avro to Protobuf to share one format with its service APIs. The post shows the trade system and graphs of network use. The team also changed the headers, tools and schema registry. The graphs do not isolate the effect of Protobuf.",
+            "covers": [
+              "Protocol Buffers",
+              "Size, speed and compression"
+            ]
+          },
+          {
+            "id": "k3.1.link.producer-configs",
+            "title": "Producer Configs",
+            "url": "https://kafka.apache.org/44/configuration/producer-configs/",
+            "source": "Apache Kafka docs",
+            "type": "reference",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "Read `compression.type` and `batch.size` to see how batching affects compression. The page also explains when the producer uses the key to select a partition. It gives no size comparison for JSON, Avro and Protobuf.",
+            "covers": [
+              "Key bytes and partitioning",
+              "Size, speed and compression"
+            ]
+          }
+        ],
+        "notRecommended": [
+          {
+            "id": "k3.1.link.conduktor-serialization",
+            "title": "Message Serialization in Kafka",
+            "url": "https://www.conduktor.io/glossary/message-serialization-in-kafka",
+            "source": "Conduktor glossary (Stéphane Derosiaux)",
+            "type": "article",
+            "date": "2026-01-24, changed 2026-10-20",
+            "visual": "diagram",
+            "about": "A diagram follows a record from the producer to the consumer. The article compares formats and discusses headers and common errors. It does not show how each format encodes a field.",
+            "covers": [
+              "Bytes and serdes",
+              "Size, speed and compression",
+              "Deserialization errors",
+              "Headers for metadata"
+            ],
+            "reason": "The table says that Avro and Protobuf require a registry. Both work without one. The article also puts schema IDs in headers. By default, Confluent serializers put the ID at the start of the key or value. The article gives no source for its compression figures."
+          }
+        ]
+      },
+      "blogs": [],
+      "choose": {
+        "when": [
+          {
+            "text": "Choose a binary schema format (Avro or Protobuf) when many teams read the same topic.",
+            "why": "A shared schema documents the contract. A registry can check proposed schemas against earlier versions before producers use them."
+          },
+          {
+            "text": "Choose binary Avro or Protobuf when measurements show savings on a busy topic.",
+            "why": "Both formats omit field names from records. Compare bytes per batch and CPU time per record with compression on."
+          },
+          {
+            "text": "Choose Avro when your data tools already work with Avro schemas.",
+            "why": "A tool can use the writer schema to read different record types without a generated class for each type."
+          },
+          {
+            "text": "Choose Protobuf when your services already use Protobuf or gRPC.",
+            "why": "You can reuse message definitions and generated classes when an API call and an event carry the same data."
+          },
+          {
+            "text": "Choose a schema format when consumers and producers deploy at different times.",
+            "why": "A compatible change lets old and new versions run together. For example, a new Avro reader can supply a default for a new field."
+          }
+        ],
+        "avoid": [
+          {
+            "text": "Stay with JSON when people must read the records in console tools and logs every day.",
+            "why": "A text viewer can show a plain JSON value directly. Binary data usually needs a decoder."
+          },
+          {
+            "text": "Stay with JSON for a small volume and one team that owns both sides.",
+            "why": "You may save little space. A registry adds a service to manage if you choose to use one."
+          },
+          {
+            "text": "Avoid the default Confluent prefix when an outside reader expects plain JSON.",
+            "why": "The reader encounters a format byte and a schema ID before the JSON text. A regular JSON parser rejects that prefix."
+          },
+          {
+            "text": "Prefer a simple key when a string or integer identifies the entity.",
+            "why": "A new schema ID or an extra space in a JSON key can change the partition. Compaction also treats the new bytes as a different key."
+          }
+        ],
+        "alternatives": [
+          {
+            "option": "Plain JSON with no schema",
+            "chooseWhen": "You prototype, the volume is small, or people must read the data directly.",
+            "avoidWhen": "Many teams depend on the topic, or the size and parsing cost matter."
+          },
+          {
+            "option": "JSON with JSON Schema",
+            "chooseWhen": "You want readable records with validation, and your consumers already parse JSON.",
+            "avoidWhen": "You need compact binary records, or you cannot arrange for writers or readers to validate the data."
+          },
+          {
+            "option": "Apache Avro",
+            "chooseWhen": "You need compact records, schema evolution with defaults, and good support in data tools and Kafka Connect.",
+            "avoidWhen": "Your teams standardize on Protobuf, or you cannot get the writer schema to every reader."
+          },
+          {
+            "option": "Protocol Buffers",
+            "chooseWhen": "You use generated classes in many languages, or your services already use gRPC.",
+            "avoidWhen": "Readers need named fields but have no message definition or generated classes."
+          },
+          {
+            "option": "MessagePack or CBOR",
+            "chooseWhen": "You want binary JSON-like data with no schema step, for example from small devices.",
+            "avoidWhen": "You need a shared schema to enforce field types. Encoding a map with string keys still repeats those names."
+          },
+          {
+            "option": "Raw bytes or primitive serdes (`String`, `Long`, `byte[]`)",
+            "chooseWhen": "The key or value is one simple value, or you pass bytes through unchanged, such as images.",
+            "avoidWhen": "The value has a structure that changes over time."
+          }
+        ]
+      },
+      "concerns": [],
+      "questions": [
+        {
+          "id": "k3.1.q.bytes-only",
+          "q": "Kafka stores bytes. What does the broker check about the format of keys and values, and where does serialization happen?",
+          "a": "Apache Kafka stores the key and value as bytes without checking the application format. The Java producer calls the key and value serializers before it adds a record to a batch. The Java consumer calls the deserializers for non-null data during `poll()`. The two applications must agree on the format. Confluent Platform also offers an optional broker check for schema IDs. That check does not validate the data itself."
+        },
+        {
+          "id": "k3.1.q.key-stability",
+          "q": "What goes wrong if two producers write the same customer ID as a key, one as `{\"id\":42}` and one as `{\"id\": 42}`?",
+          "a": "The default Java producer hashes the key bytes. The extra space changes the bytes, so the records can reach different partitions. Kafka then gives no ordering guarantee across those partitions. Compaction treats the two keys separately even if both land in one partition. Give all producers one rule for encoding the customer ID, such as the UTF-8 text `42`."
+        },
+        {
+          "id": "k3.1.q.avro-reader-writer",
+          "q": "A binary Avro record omits field names. How does a consumer read it with a newer schema?",
+          "a": "The reader must have the writer schema, because the bytes are only values in schema order. With the default Confluent format, the schema ID in the key or value prefix identifies the writer schema. Avro then resolves the writer schema against the reader schema and matches fields by name. It ignores writer fields that the reader does not have, and it uses reader defaults for fields that the writer did not have. If such a field has no default, the read fails. Give new fields defaults if readers must read old records."
+        },
+        {
+          "id": "k3.1.q.protobuf-reuse",
+          "q": "What goes wrong if a team deletes a Protobuf field and later gives its field number to a new field with another meaning?",
+          "a": "Old records still carry the old field number. If the wire types match, a reader can silently assign the old value to the new field. For example, a count of items could become a price. If the wire types differ, the reader can treat the field as unknown. Reserve the old number and name with `reserved` so that `protoc` rejects reuse. Give the new field a new number."
+        },
+        {
+          "id": "k3.1.q.magic-byte",
+          "q": "A Confluent Avro deserializer reports `Unknown magic byte!` while reading a payload prefix. What should you check? Can `StringDeserializer` help?",
+          "a": "The default Confluent prefix starts with byte 0 and a 4-byte schema ID. The error means the decoder did not recognize the format marker. A producer might have sent plain JSON or text. Check the key and value serializers separately and confirm where each producer puts the schema identifier.\n\n`StringDeserializer` tries to read all bytes as text. The prefix can appear as control characters, and a string does not tell you whether the Avro data is valid. Use a viewer that understands the prefix and the schema."
+        },
+        {
+          "id": "k3.1.q.poison-pill",
+          "q": "The consumer cannot deserialize one record in a partition. What happens in a Java consumer, and why can it block the whole partition?",
+          "a": "The Java consumer can return earlier records before `poll()` throws `RecordDeserializationException`. The exception identifies the partition, offset and whether the key or value failed. The consumer retries the same record. A permanent failure can block later records in that partition.\n\nIf your policy allows a skip, save the raw bytes and confirm the write. Call `seek(partition, offset + 1)` and commit that offset only after you finish all earlier work. K2.4 covers recovery."
+        },
+        {
+          "id": "k3.1.q.compression-vs-binary",
+          "q": "Your JSON topic is large. A colleague says that `compression.type=zstd` makes Avro unnecessary. When are they right, and when not?",
+          "a": "Kafka compresses whole batches. Repeated field names can compress well, especially in large batches. If size is the only problem, compressed JSON may meet the target. The consumer must still parse the JSON after decompression.\n\nCompression does not define field types or rules for schema changes. Measure bytes per batch and CPU time per record for both formats with the same workload. Check whether you also need a schema contract."
+        },
+        {
+          "id": "k3.1.q.headers",
+          "q": "When should metadata go in a record header and not in the key or the value?",
+          "a": "Use a header when tools must read metadata without parsing the value. Examples include a content type or a trace ID that links events for one request. A changing trace ID in the key creates distinct keys for compaction and can split events across partitions. A tombstone signals a deletion with a `null` value. A header can carry the trace ID while the value stays `null`."
+        }
+      ],
+      "explainers": [],
+      "practice": [
+        {
+          "id": "k3.1.pr.bytes-no-type",
+          "task": "Use Bash on Linux or macOS and the K1.3 broker in a container named `kafka`. If you need a new broker, run `docker run -d --name kafka -p 9092:9092 apache/kafka:4.4.0`. Wait for the broker to start. Use fresh topics for these tasks. Write two text values, then read them as integers.\n\n```\ndocker exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --topic serde-demo --partitions 1 --replication-factor 1\nprintf '1234\\nhello\\n' | docker exec -i kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic serde-demo\ndocker exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic serde-demo --from-beginning --max-messages 2 --value-deserializer org.apache.kafka.common.serialization.IntegerDeserializer\n```\n\nRun the last command again with `--skip-message-on-error` added.",
+          "check": "The first line shows `825373492`. The formatter interprets the four UTF-8 bytes of `1234` as one big-endian integer. For `hello`, the tool logs `Size of data received by IntegerDeserializer is not 4` and exits with status 1. With `--skip-message-on-error`, it logs the error, counts both records and exits normally. The console consumer fetches raw bytes, so this error occurs in the formatter after `poll()`."
+        },
+        {
+          "id": "k3.1.pr.key-bytes",
+          "task": "Create a topic with 6 partitions. Send two JSON keys that identify the same customer, then print the partitions.\n\n```\ndocker exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --topic keys-demo --partitions 6 --replication-factor 1\nprintf '{\"id\":42}|first\\n{\"id\": 42}|second\\n' | docker exec -i kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic keys-demo --reader-property parse.key=true --reader-property key.separator='|'\ndocker exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic keys-demo --from-beginning --max-messages 2 --formatter-property print.partition=true --formatter-property print.key=true\n```",
+          "check": "The key `{\"id\":42}` goes to partition 1, and `{\"id\": 42}` goes to partition 3. The default partitioner hashes the bytes, so one space changes the partition. The output order can differ, because the records are in two partitions."
+        },
+        {
+          "id": "k3.1.pr.headers",
+          "task": "Create a fresh topic. Send a record with two headers and a key, then print the headers.\n\n```\ndocker exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --topic headers-demo --partitions 1 --replication-factor 1\nprintf 'content-type:application/json,trace-id:abc123\\torder-7\\t{\"total\":10}\\n' | docker exec -i kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic headers-demo --reader-property parse.headers=true --reader-property parse.key=true\ndocker exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic headers-demo --partition 0 --offset 0 --max-messages 1 --formatter-property print.headers=true --formatter-property print.key=true\n```",
+          "check": "The output shows `content-type:application/json,trace-id:abc123`, a tab, `order-7`, a tab and `{\"total\":10}`."
+        },
+        {
+          "id": "k3.1.pr.hand-encode",
+          "task": "Find Kleppmann's person record in the moderate links. Count the UTF-8 bytes of the compact JSON without a final newline. Encode `1337` as Protobuf field 2 (`int64`). Then encode it as an Avro union `[\"null\", \"long\"]`. Compare your hexadecimal bytes with the diagrams.",
+          "check": "The JSON takes 82 bytes. Protobuf gives `10 b9 0a`. The tag `10` means field 2 with wire type 0, and `b9 0a` encodes 1337. Avro gives `02 f2 14`. Zig-zag encoding maps branch index 1 to 2 and the number 1337 to 2674. The varint for 2674 is `f2 14`."
+        }
+      ]
+    },
+    {
+      "id": "k3.2",
+      "title": "Schema Registry and schema evolution",
+      "before": [
+        "k3.1"
+      ],
+      "plain": "A schema registry works like a library catalogue for data formats. A producer can send a short number with each value so readers can look up the format. The registry checks proposed changes against the rules you choose.",
+      "subtopics": [
+        {
+          "id": "k3.2.sub.why-registry",
+          "label": "Why a schema registry",
+          "details": "Apache Kafka brokers keep keys and values as bytes. They do not check the structure of the data. A **schema** describes the fields, their types and any default values. Without a shared schema, one producer change can break every consumer of the topic.\n\nA **schema registry** is a separate service that stores schemas and their version history. The shared schema gives producers and consumers a **contract** about the data they exchange. Serializers in the clients register or look up schemas, and the registry rejects changes that its compatibility rules forbid. K3.1 covers JSON, Avro and Protobuf. JSON Schema describes the structure of JSON data.\n\nThe registry is not part of Apache Kafka. Clients send data to Kafka and talk to the registry over HTTP. Confluent Server can also check the schema identifier (ID) on a record. This check does not validate the data itself."
+        },
+        {
+          "id": "k3.2.sub.products-licences",
+          "label": "Registry products and licences",
+          "details": "**Confluent Schema Registry** runs separately from Kafka. In release `8.4.1`, the server core uses the **Confluent Community License**. This licence does not let you offer the software as an online service that competes with Confluent. The Java client and Avro serializer use the Apache License 2.0. On 2026-12-14, Confluent changed `master` to Apache 2.0 for all modules except `dek-registry`. As of 2026-12-22, the latest stable release (`8.4.1`) still used the earlier terms.\n\n**Apicurio Registry** uses Apache 2.0 and stores schemas and API documents such as OpenAPI and AsyncAPI. It offers a Confluent-compatible API at `/apis/ccompat/v7`. **Karapace** from Aiven also uses Apache 2.0. Its project lists compatibility with the Confluent Schema Registry 6.1.1 API.\n\n**AWS Glue Schema Registry** is a serverless service that AWS offers at no extra charge. Its serializers use a different byte layout. AWS calls its checks against all earlier versions `BACKWARD_ALL`, `FORWARD_ALL` and `FULL_ALL`. The `DISABLED` setting blocks new versions."
+        },
+        {
+          "id": "k3.2.sub.subjects-naming",
+          "label": "Subjects and naming strategies",
+          "details": "A **subject** groups schema versions under a name such as `orders-value`. Each subject can inherit a compatibility setting or specify its own. A **subject name strategy** tells the serializer how to find that name.\n\nConfluent Java clients default to `AssociatedNameStrategy` in 8.3.0 and later. The same default starts at 8.0.4, 8.1.2 and 8.2.2 in the respective 8.0, 8.1 and 8.2 series. Confluent lists `kafka-clients` 4.1.0 or later as a requirement. The strategy looks for an explicit link between the topic and a subject for the key or value. Without that link, it uses `TopicNameStrategy` by default.\n\n- `TopicNameStrategy` uses `<topic>-key` or `<topic>-value`. All values on a topic share one subject.\n- `RecordNameStrategy` uses the full record name, for example `com.shop.OrderPlaced`. One subject covers that type across topics.\n- `TopicRecordNameStrategy` uses `<topic>-<full record name>`. Each topic has its own subject for each type."
+        },
+        {
+          "id": "k3.2.sub.ids-wire-format",
+          "label": "Schema IDs and the wire format",
+          "details": "Confluent Schema Registry assigns a numeric **schema ID** to a schema. A **context** is a separate group of subjects and IDs inside one registry. For example, Schema Linking uses contexts. Within one context, the same schema can have one ID and different **version** numbers in different subjects. For example, ID 12 can mean version 1 in `orders-value` and version 3 in `returns-value`.\n\nThe **wire format** describes the order of bytes. By default, Confluent serializers prefix each non-null key or value with a **magic byte** `0` and a 4-byte schema ID. Big-endian order puts the most significant byte first. Protobuf adds message indexes to select a message type before the encoded data. Since Confluent Platform 8.1.1, clients can instead put a 16-byte globally unique identifier (GUID) in `__key_schema_id` or `__value_schema_id` headers.\n\nClients **cache** schemas and IDs locally to avoid repeated lookups. A new client or a missing cache entry can require another request. AWS Glue writes a version byte `3`, a compression byte and a 16-byte identifier for the schema version. Apicurio Java serializers use a 4-byte content ID by default."
+        },
+        {
+          "id": "k3.2.sub.compatibility-modes",
+          "label": "Compatibility modes and upgrade order",
+          "details": "A **compatibility mode** tells Confluent Schema Registry which changes to accept at registration. The default is `BACKWARD`. These examples apply to Avro records. Protobuf and JSON Schema have different rules for fields.\n\n- `BACKWARD` lets new readers read the previous version. For example, add a field with a default. Upgrade consumers first.\n- `FORWARD` lets previous readers read new data. For example, remove a field with a default. Upgrade producers first. Upgrade consumers only when they can read all remaining data or the incompatible records have expired.\n- `FULL` checks both directions. For example, add or remove a field with a default. Either side can upgrade first for this pair of versions.\n- `NONE` skips compatibility checks.\n\nThe `_TRANSITIVE` modes check all earlier versions in the subject in the chosen direction. For replay, choose `BACKWARD_TRANSITIVE` or `FULL_TRANSITIVE` so new readers can handle old records. Kafka Streams needs backward compatibility when it restores old state from changelog topics. Confluent recommends `BACKWARD_TRANSITIVE` for Protobuf because older readers may not understand new message types."
+        },
+        {
+          "id": "k3.2.sub.references-contracts",
+          "label": "References and data contracts",
+          "details": "A **schema reference** lets one schema use a type from another subject. Avro refers to the full type name, Protobuf uses `import` and JSON Schema uses `$ref`. Each reference specifies a name, a subject and a version. A **union** lets one value match any of several event types. To select the latest registered Avro union or JSON Schema `oneOf`, set `auto.register.schemas=false` and `use.latest.version=true`.\n\nA **data contract** can include tags, an owner and rules alongside the schema. For example, the tag `PII` can mark personally identifiable information. **Domain rules** check or change field values during serialization or deserialization, for example with CEL (Common Expression Language) expressions. **Migration rules** transform data between incompatible major versions, for example with JSONata. In Confluent Platform, rules need the Enterprise edition. Confluent Cloud needs the Stream Governance Advanced package."
+        },
+        {
+          "id": "k3.2.sub.serializer-settings",
+          "label": "Serializer settings in production",
+          "details": "By default, Confluent Java serializers use `auto.register.schemas=true`. The serializer derives a schema from the object and tries to register it. This helps in development. In production, a producer with write access can change the contract without review.\n\nRegister schemas during a reviewed build or deployment through the REST API or the Schema Registry Maven plugin. Give producers read access and set `auto.register.schemas=false`. With `use.latest.version=false` (the default), the serializer looks up its schema under the subject. If the lookup fails, the producer cannot send that record.\n\nWith automatic registration off, `use.latest.version=true` selects the latest subject version, which the client can cache. By default, `latest.compatibility.strict=true` checks whether that version can read data from the schema of the object. Enable `normalize.schemas=true` during registration and lookup to ignore some syntax differences, such as the order of Protobuf imports."
+        },
+        {
+          "id": "k3.2.sub.evolution-pitfalls",
+          "label": "Evolution pitfalls",
+          "details": "- **Renames.** In Avro, a rename deletes one field and adds another. A new Avro reader can use `aliases` to find the old field. An old reader may need a default. In Protobuf, binary data identifies fields by number. A rename keeps binary data readable but can change JSON output and generated code.\n- **Defaults.** In Avro, a new field without a default breaks backward compatibility. For Avro 1.11, put `\"null\"` first in a union with default `null`. Avro 1.12 lets the default match a later type.\n- **Enums.** If an Avro writer uses a symbol that the reader does not know, the read fails unless the reader enum has a `default`. Proto3 preserves unknown enum numbers, but an exhaustive `switch` in code can break.\n- **Field numbers.** Do not reuse or renumber a Protobuf field number. Mark deleted numbers and names as `reserved`.\n- **Required fields.** Protobuf strongly deprecates proto2 `required`, because you cannot safely add or remove it. Proto3 has no `required`, so put such checks in code or in contract rules.\n- **Deletes.** A hard delete can remove the last registration of an ID. Readers that need to fetch the schema then fail on old records."
+        },
+        {
+          "id": "k3.2.sub.schema-and-data",
+          "label": "Schema and data",
+          "details": "A serializer controls the bytes that a producer writes. A registry checks changes to the schema. Retention controls when Kafka can delete old log segments. Compaction can keep the latest value for each key for years. Tiered storage lets Kafka keep older segments in remote storage. K3.3 covers these storage choices.\n\nPlan for the oldest record that a consumer might replay. Choose `BACKWARD_TRANSITIVE` or `FULL_TRANSITIVE` for long histories. Keep every schema that consumers still need, including schemas for records in backups."
+        }
+      ],
+      "links": {
+        "basic": [
+          {
+            "id": "k3.2.link.sr101-key-concepts",
+            "title": "Key Concepts of a Schema Registry",
+            "url": "https://developer.confluent.io/courses/schema-registry/key-concepts/",
+            "source": "Confluent Developer (Schema Registry 101 course)",
+            "type": "video",
+            "date": "no date (checked 2026-12-22)",
+            "visual": "video",
+            "about": "A short video with slides and a transcript by Danica Fine. It explains schemas as contracts, the registry flow and the local schema cache in clients. It does not cover licences, other registries or the byte layout of a record.",
+            "covers": [
+              "Why a schema registry",
+              "Schema IDs and the wire format"
+            ]
+          },
+          {
+            "id": "k3.2.link.cf-concepts",
+            "title": "Schema Registry Concepts for Confluent Platform",
+            "url": "https://docs.confluent.io/platform/current/schema-registry/fundamentals/index.html",
+            "source": "Confluent docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "diagram",
+            "about": "A diagram shows how clients use Kafka and the registry. The page explains subjects, versions and the scope of schema IDs. It leaves the detailed compatibility rules and serializer settings to other pages.",
+            "covers": [
+              "Why a schema registry",
+              "Subjects and naming strategies",
+              "Schema IDs and the wire format"
+            ]
+          },
+          {
+            "id": "k3.2.link.cf-sr-overview",
+            "title": "Schema Registry for Confluent Platform",
+            "url": "https://docs.confluent.io/platform/current/schema-registry/index.html",
+            "source": "Confluent docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "diagram",
+            "about": "The overview explains the supported formats and lists the Confluent Community License for the server. It omits the change on `master` and does not compare registries.",
+            "covers": [
+              "Why a schema registry",
+              "Registry products and licences"
+            ]
+          },
+          {
+            "id": "k3.2.link.glue-how-it-works",
+            "title": "How the schema registry works",
+            "url": "https://docs.aws.amazon.com/glue/latest/dg/schema-registry-works.html",
+            "source": "AWS Glue docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "The steps show how AWS Glue registers, validates and retrieves schemas. The default producer cache lasts 24 hours. The page omits the byte layout and other registries.",
+            "covers": [
+              "Why a schema registry",
+              "Registry products and licences",
+              "Schema IDs and the wire format"
+            ]
+          }
+        ],
+        "moderate": [
+          {
+            "id": "k3.2.link.sr101-subjects",
+            "title": "Understanding Schema Subjects",
+            "url": "https://developer.confluent.io/courses/schema-registry/schema-subjects/",
+            "source": "Confluent Developer (Schema Registry 101 course)",
+            "type": "video",
+            "date": "no date (checked 2026-12-22)",
+            "visual": "video",
+            "about": "The video explains three ways to derive subject names. It calls `TopicNameStrategy` the default. See Explicit Topic-Subject Associations for the current Java default and its fallback.",
+            "covers": [
+              "Subjects and naming strategies"
+            ]
+          },
+          {
+            "id": "k3.2.link.sr101-compatibility",
+            "title": "Testing Schema Compatibility",
+            "url": "https://developer.confluent.io/courses/schema-registry/schema-compatibility/",
+            "source": "Confluent Developer (Schema Registry 101 course)",
+            "type": "video",
+            "date": "no date (checked 2026-12-22)",
+            "visual": "video",
+            "about": "A video module with diagrams on backward, forward and full compatibility, and on the order of client upgrades. It uses Avro examples and gives few details for Protobuf and JSON Schema.",
+            "covers": [
+              "Compatibility modes and upgrade order"
+            ]
+          },
+          {
+            "id": "k3.2.link.cf-schema-evolution",
+            "title": "Schema Evolution and Compatibility for Schema Registry on Confluent Platform",
+            "url": "https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html",
+            "source": "Confluent docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "The reference for all seven modes, with tables of allowed changes per format, transitive checks and the order of client upgrades. It also covers the Kafka Streams limits and JSON Schema policies. It does not cover Apicurio or AWS Glue.",
+            "covers": [
+              "Compatibility modes and upgrade order"
+            ]
+          },
+          {
+            "id": "k3.2.link.cf-best-practices",
+            "title": "Best Practices for Confluent Schema Registry",
+            "url": "https://www.confluent.io/blog/best-practices-for-confluent-schema-registry/",
+            "source": "Confluent blog (Robert Yokota)",
+            "type": "article",
+            "date": "2024-03-21",
+            "visual": "",
+            "about": "Robert Yokota explains how to register schemas before deployment and use normalization, unions, references and rules. The post covers the older naming defaults and omits explicit topic associations.",
+            "covers": [
+              "Subjects and naming strategies",
+              "Compatibility modes and upgrade order",
+              "References and data contracts",
+              "Serializer settings in production"
+            ]
+          },
+          {
+            "id": "k3.2.link.apicurio-home",
+            "title": "Open Source Schema Registry and API Registry",
+            "url": "https://www.apicur.io/registry/",
+            "source": "Apicurio project",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "The project lists supported formats, the Apache 2.0 licence, its CNCF Sandbox status and its Confluent-compatible API. It gives few details on compatibility modes.",
+            "covers": [
+              "Registry products and licences"
+            ]
+          },
+          {
+            "id": "k3.2.link.karapace-repo",
+            "title": "Aiven-Open/karapace",
+            "url": "https://github.com/Aiven-Open/karapace",
+            "source": "GitHub (Aiven)",
+            "type": "repo",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "The README lists the features of Karapace, its API compatibility with Confluent Schema Registry 6.1.1 and how to run it. It does not teach schema evolution.",
+            "covers": [
+              "Registry products and licences"
+            ]
+          },
+          {
+            "id": "k3.2.link.glue-schema-registry",
+            "title": "AWS Glue Schema registry",
+            "url": "https://docs.aws.amazon.com/glue/latest/dg/schema-registry.html",
+            "source": "AWS Glue docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "Explains registries, schemas, the eight AWS Glue compatibility modes with Avro and JSON examples, and the quotas. It does not cover the Confluent API or other registries.",
+            "covers": [
+              "Registry products and licences",
+              "Compatibility modes and upgrade order"
+            ]
+          }
+        ],
+        "expert": [
+          {
+            "id": "k3.2.link.cf-serdes",
+            "title": "Formats, Serializers, and Deserializers for Schema Registry on Confluent Platform",
+            "url": "https://docs.confluent.io/platform/current/schema-registry/fundamentals/serdes-develop/index.html",
+            "source": "Confluent docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "The reference explains the payload prefix, Protobuf message indexes and the optional GUID header. It covers subject names, schema references, automatic registration and how to select the latest version. It omits detailed rules for each compatibility mode.",
+            "covers": [
+              "Schema IDs and the wire format",
+              "Subjects and naming strategies",
+              "References and data contracts",
+              "Serializer settings in production"
+            ]
+          },
+          {
+            "id": "k3.2.link.avro-schema-resolution",
+            "title": "Specification: Schema Resolution",
+            "url": "https://avro.apache.org/docs/1.12.0/specification/#schema-resolution",
+            "source": "Apache Avro docs (1.12.0)",
+            "type": "reference",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "The specification explains how Avro matches writer and reader schemas, including field defaults, enum defaults, type promotion and unions. See also the Aliases section. It does not cover registries or subjects.",
+            "covers": [
+              "Compatibility modes and upgrade order",
+              "Evolution pitfalls"
+            ]
+          },
+          {
+            "id": "k3.2.link.proto3-updating",
+            "title": "Language Guide (proto 3): Updating A Message Type",
+            "url": "https://protobuf.dev/programming-guides/proto3/#updating",
+            "source": "Protocol Buffers docs (Google)",
+            "type": "reference",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "Lists wire-safe, wire-unsafe and conditionally safe changes, field number reuse and `reserved`. It does not cover registry compatibility checks or Kafka.",
+            "covers": [
+              "Evolution pitfalls"
+            ]
+          },
+          {
+            "id": "k3.2.link.yokota-protobuf-compat",
+            "title": "Understanding Protobuf Compatibility",
+            "url": "https://yokota.blog/2021/08/26/understanding-protobuf-compatibility/",
+            "source": "Robert Yokota (blog)",
+            "type": "article",
+            "date": "2021-08-26 (updated 2024-02-14)",
+            "visual": "",
+            "about": "The author explains Protobuf compatibility checks, pitfalls with `oneof` and why `reserved` still helps with transitive checks. The article omits Avro and JSON Schema rules.",
+            "covers": [
+              "Compatibility modes and upgrade order",
+              "Evolution pitfalls"
+            ]
+          },
+          {
+            "id": "k3.2.link.cf-data-contracts",
+            "title": "Data Contracts for Schema Registry on Confluent Platform",
+            "url": "https://docs.confluent.io/platform/current/schema-registry/fundamentals/data-contracts.html",
+            "source": "Confluent docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "diagram",
+            "about": "Defines data contracts and explains tags, metadata, domain rules (CEL), migration rules (JSONata) and rule actions. Rules need Confluent Enterprise or the Stream Governance Advanced package on Confluent Cloud. It does not apply to other registries.",
+            "covers": [
+              "References and data contracts"
+            ]
+          },
+          {
+            "id": "k3.2.link.apicurio-serdes",
+            "title": "Configuring Kafka serializers/deserializers in Java clients",
+            "url": "https://www.apicur.io/registry/docs/apicurio-registry/3.3.x/getting-started/assembly-configuring-kafka-client-serdes.html",
+            "source": "Apicurio Registry docs (3.3.x)",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "Explains how Apicurio SerDes find schemas, the ID handlers (4-byte default, 8-byte legacy), headers and the Confluent interoperability options. It does not explain compatibility modes.",
+            "covers": [
+              "Schema IDs and the wire format",
+              "Registry products and licences",
+              "Serializer settings in production"
+            ]
+          },
+          {
+            "id": "k3.2.link.confluent-sr-repo",
+            "title": "confluentinc/schema-registry",
+            "url": "https://github.com/confluentinc/schema-registry",
+            "source": "GitHub (Confluent)",
+            "type": "repo",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "Compare the root `LICENSE` and module licences at `v8.4.1` and `master`. The repository gives the licence text for each version but no guide to choosing a registry.",
+            "covers": [
+              "Registry products and licences"
+            ]
+          },
+          {
+            "id": "k3.2.link.cf-registry-api",
+            "title": "Schema Registry API Reference for Confluent Platform",
+            "url": "https://docs.confluent.io/platform/current/schema-registry/develop/api.html",
+            "source": "Confluent docs",
+            "type": "reference",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "The API reference shows how to register a version, change compatibility and test a candidate against one version or a subject. It omits client upgrade plans.",
+            "covers": [
+              "Compatibility modes and upgrade order",
+              "Serializer settings in production"
+            ]
+          }
+        ],
+        "more": [
+          {
+            "id": "k3.2.link.kleppmann-evolution",
+            "title": "Schema evolution in Avro, Protocol Buffers and Thrift",
+            "url": "https://martin.kleppmann.com/2012/12/05/schema-evolution-in-avro-protocol-buffers-thrift.html",
+            "source": "Martin Kleppmann (blog)",
+            "type": "article",
+            "date": "2012-12-05",
+            "visual": "diagram",
+            "about": "A classic post with byte diagrams. It shows why field tags and reader schemas make evolution possible. It predates schema registries for Kafka, so it does not cover subjects or modes.",
+            "covers": [
+              "background"
+            ]
+          },
+          {
+            "id": "k3.2.link.yokota-json-compat",
+            "title": "Understanding JSON Schema Compatibility",
+            "url": "https://yokota.blog/2021/03/29/understanding-json-schema-compatibility/",
+            "source": "Robert Yokota (blog)",
+            "type": "article",
+            "date": "2021-03-29",
+            "visual": "",
+            "about": "The article explains open and closed content models. It shows how adding a constraint on a property can break old data. It omits the current Confluent policy settings.",
+            "covers": [
+              "Compatibility modes and upgrade order",
+              "Evolution pitfalls"
+            ]
+          },
+          {
+            "id": "k3.2.link.cf-topic-subject-associations",
+            "title": "Explicit Topic-Subject Associations",
+            "url": "https://docs.confluent.io/platform/current/schema-registry/fundamentals/explicit-topic-subject-associations.html",
+            "source": "Confluent docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "The table lists the client versions that support `AssociatedNameStrategy`. The examples show native and shared schemas, deletion limits and the fallback to `TopicNameStrategy`. The page does not cover other registries.",
+            "covers": [
+              "Subjects and naming strategies"
+            ]
+          },
+          {
+            "id": "k3.2.link.cf-protobuf-serdes",
+            "title": "Protobuf Schema Serializer and Deserializer for Schema Registry on Confluent Platform",
+            "url": "https://docs.confluent.io/platform/current/schema-registry/fundamentals/serdes-develop/serdes-protobuf.html",
+            "source": "Confluent docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "Protobuf serializer settings, references through `import`, and the advice to use `BACKWARD_TRANSITIVE`. It does not cover Avro or JSON Schema.",
+            "covers": [
+              "Compatibility modes and upgrade order",
+              "References and data contracts"
+            ]
+          },
+          {
+            "id": "k3.2.link.cf-schema-deletion",
+            "title": "Delete Schemas in Confluent Platform",
+            "url": "https://docs.confluent.io/platform/current/schema-registry/schema-deletion-guidelines.html",
+            "source": "Confluent docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "Explains soft delete and hard delete (`?permanent=true`), and what each does to schema IDs. It does not cover retention or compaction of the data topics.",
+            "covers": [
+              "Evolution pitfalls"
+            ]
+          },
+          {
+            "id": "k3.2.link.cf-relicensing",
+            "title": "DGS-26598 Relicense all modules except dek-registry under Apache 2.0",
+            "url": "https://github.com/confluentinc/schema-registry/pull/4870",
+            "source": "GitHub (Confluent, pull request 4870)",
+            "type": "reference",
+            "date": "merged 2026-12-14",
+            "visual": "",
+            "about": "The merge record lists the modules that changed licence on `master`. It does not say which releases include the change.",
+            "covers": [
+              "Registry products and licences"
+            ]
+          }
+        ],
+        "notRecommended": []
+      },
+      "blogs": [],
+      "choose": {
+        "when": [
+          {
+            "text": "Several teams produce and consume the same topics.",
+            "why": "Teams can check a proposed change against their shared contract before they deploy it."
+          },
+          {
+            "text": "You use Avro or Protobuf for compact records.",
+            "why": "With the default Confluent format, a 5-byte prefix identifies the schema. Protobuf also uses message indexes. Clients can cache the schema."
+          },
+          {
+            "text": "Records stay in topics for a long time, or Kafka compacts the topics.",
+            "why": "Readers may need old schemas for years. A registry can keep those schemas and check new readers against all earlier versions."
+          },
+          {
+            "text": "Tools such as Kafka Connect, Kafka Streams or Flink SQL read the topics.",
+            "why": "With a compatible converter or serializer, these tools can use the same schemas as the applications."
+          }
+        ],
+        "avoid": [
+          {
+            "text": "One small application owns both the producer and the consumer.",
+            "why": "If you can deploy both sides together, a shared schema file may suffice. A registry adds a service to manage."
+          },
+          {
+            "text": "The data has no fixed structure, for example raw log lines.",
+            "why": "A single string field tells readers little about the contents. Plain text may suffice."
+          },
+          {
+            "text": "Consumers cannot reach the registry, for example a partner outside your network.",
+            "why": "A reader needs a way to map each new ID to its schema. Share that mapping or send self-describing data."
+          }
+        ],
+        "alternatives": [
+          {
+            "option": "Confluent Schema Registry",
+            "chooseWhen": "Your applications use Confluent serializers or you want to use Confluent Cloud.",
+            "avoidWhen": "You cannot accept the server licence in `8.4.1` or need rules without an Enterprise licence on premises."
+          },
+          {
+            "option": "Apicurio Registry",
+            "chooseWhen": "You need Apache 2.0, Kubernetes operators, or one registry for schemas and API documents.",
+            "avoidWhen": "You depend on a Confluent API or feature that you have not verified with the Apicurio compatibility API."
+          },
+          {
+            "option": "Karapace",
+            "chooseWhen": "You want an Apache 2.0 server for clients that use the Confluent Schema Registry 6.1.1 API.",
+            "avoidWhen": "You require a guarantee of compatibility with a newer Confluent API."
+          },
+          {
+            "option": "AWS Glue Schema Registry",
+            "chooseWhen": "You run Amazon MSK or Kinesis and want a serverless registry with AWS Identity and Access Management (IAM).",
+            "avoidWhen": "Your clients must keep the Confluent wire format and API. AWS Glue uses a different format and API."
+          },
+          {
+            "option": "No registry (schemas in code or in each record)",
+            "chooseWhen": "One team owns all clients, or each record must stand alone, for example JSON with a version field.",
+            "avoidWhen": "Several teams share topics and lack a common way to check changes before deployment."
+          }
+        ]
+      },
+      "concerns": [
+        {
+          "id": "k3.2.con.schema-and-data",
+          "label": "Schema and data",
+          "terms": [
+            {
+              "term": "Serializer and deserializer (SerDe)",
+              "text": "Client code that turns objects into bytes and back. Registry clients can include a schema ID with the bytes."
+            },
+            {
+              "term": "Schema Registry",
+              "text": "A separate service that stores versioned schemas and checks new versions against a compatibility mode."
+            },
+            {
+              "term": "Subject",
+              "text": "A named scope with an ordered list of schema versions, for example `orders-value`."
+            },
+            {
+              "term": "Schema ID",
+              "text": "A number that identifies a schema within a registry context. Confluent serializers include it by default."
+            },
+            {
+              "term": "Compatibility mode",
+              "text": "A rule that checks whether new readers, old readers or both can read the data. `NONE` skips this check."
+            },
+            {
+              "term": "Transitive check",
+              "text": "A check against all earlier versions in the subject in the chosen direction."
+            },
+            {
+              "term": "Data contract",
+              "text": "A schema plus tags, metadata and rules that the producer and the consumer agree on."
+            },
+            {
+              "term": "Retention (`retention.ms`)",
+              "text": "With the `delete` policy, this time limit helps Kafka decide when it can delete old log segments."
+            },
+            {
+              "term": "Log compaction (`cleanup.policy=compact`)",
+              "text": "Kafka removes older values for a key. A **tombstone** (a null value) marks the key for deletion."
+            },
+            {
+              "term": "Tiered storage (`remote.storage.enable`)",
+              "text": "Kafka copies completed log segments to remote storage. Local retention controls how long the broker keeps its local copies."
+            }
+          ],
+          "practices": [
+            {
+              "id": "k3.2.bp.preregister-schemas",
+              "text": "Register schemas during deployment. Give production producers read access only and set `auto.register.schemas=false`.",
+              "why": "The deployment process controls schema changes. A producer cannot bypass review by changing its settings.",
+              "whyNot": "In development and in tests, automatic registration saves time. Also, a pipeline adds a step to each schema change."
+            },
+            {
+              "id": "k3.2.bp.transitive-mode",
+              "text": "Use `BACKWARD_TRANSITIVE` or `FULL_TRANSITIVE` for topics with long retention or compaction.",
+              "why": "A consumer that reads from the beginning can meet any old version. A check against only the latest version does not protect it.",
+              "whyNot": "Transitive checks limit changes. `BACKWARD` can suffice if consumers can encounter only the previous version during an upgrade."
+            },
+            {
+              "id": "k3.2.bp.upgrade-order",
+              "text": "Upgrade consumers first for backward compatibility. For forward compatibility, upgrade producers first and check older data before upgrading consumers.",
+              "why": "Each mode checks one direction. A reader can fail if it encounters a version outside that check.",
+              "whyNot": "If you verify both directions for all versions in use, either side can upgrade first."
+            },
+            {
+              "id": "k3.2.bp.topic-name-strategy",
+              "text": "Use one value subject per topic when readers expect a fixed set of event types. Consider a union with schema references.",
+              "why": "With no explicit association, the default Java fallback uses `<topic>-value`. A union lists the types that readers should expect.",
+              "whyNot": "Use `RecordNameStrategy` when you want one subject per type across topics and your readers can handle multiple types."
+            },
+            {
+              "id": "k3.2.bp.safe-field-changes",
+              "text": "Give new Avro fields defaults. Reserve deleted Protobuf field numbers and names.",
+              "why": "Defaults let new Avro readers fill missing fields. Reusing a Protobuf number can silently change the meaning of data.",
+              "whyNot": "A default can hide missing information. If no value makes sense, plan a migration. Never reuse a Protobuf field number."
+            },
+            {
+              "id": "k3.2.bp.no-hard-delete",
+              "text": "Keep schemas for as long as readers need them. If you retire a subject, prefer a soft delete.",
+              "why": "A soft delete preserves ID lookup. A hard delete can remove the last copy, so a reader with an empty cache fails.",
+              "whyNot": "You can permanently remove unused test schemas after a soft delete. Check backups and other readers first."
+            },
+            {
+              "id": "k3.2.bp.registry-ha",
+              "text": "For a production Confluent registry, run multiple instances. Use replication factor 3 for `_schemas` with at least three brokers, and set `min.insync.replicas=2` on that topic.",
+              "why": "Clients need the registry when they lack a schema. Registry instances share `_schemas`, a compacted Kafka topic with one partition.",
+              "whyNot": "One instance can suffice in development. At topic creation, the live broker count limits the replication factor. Managed services handle replication."
+            }
+          ],
+          "links": [
+            {
+              "id": "k3.2.link.kafka-topic-configs",
+              "title": "Topic Configs",
+              "url": "https://kafka.apache.org/44/configuration/topic-configs/",
+              "source": "Apache Kafka docs (4.4)",
+              "type": "docs",
+              "date": "current docs (checked 2026-12-22)",
+              "visual": "",
+              "about": "The reference for `cleanup.policy`, `retention.ms`, `retention.bytes` and `remote.storage.enable`. It lists settings only. It does not explain schemas or when to choose each policy.",
+              "covers": [
+                "Schema and data"
+              ]
+            },
+            {
+              "id": "k3.2.link.kafka-tiered-storage",
+              "title": "Tiered Storage",
+              "url": "https://kafka.apache.org/44/operations/tiered-storage/",
+              "source": "Apache Kafka docs (4.4)",
+              "type": "docs",
+              "date": "current docs (checked 2026-12-22)",
+              "visual": "",
+              "about": "This page explains local and remote storage, configuration, a quick start and limitations. It does not cover schema evolution.",
+              "covers": [
+                "Schema and data"
+              ]
+            },
+            {
+              "id": "k3.2.link.cf-registry-deployment",
+              "title": "Deploy Schema Registry in Production on Confluent Platform",
+              "url": "https://docs.confluent.io/platform/current/schema-registry/installation/deployment.html",
+              "source": "Confluent docs",
+              "type": "docs",
+              "date": "current docs (checked 2026-12-22)",
+              "visual": "",
+              "about": "The deployment guide explains how the registry stores schemas in the `_schemas` topic, how broker count limits replication, `min.insync.replicas` and backups of that topic. It does not cover field changes.",
+              "covers": [
+                "Schema and data"
+              ]
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "id": "k3.2.q.what-is-registry",
+          "q": "What does a schema registry do for Kafka clients?",
+          "a": "Apache Kafka stores keys and values as bytes. A registry stores the schemas that describe those bytes and checks proposed changes against a compatibility rule. A Confluent serializer normally writes a schema ID with the data. The deserializer uses that ID to find the writer schema in its cache or the registry."
+        },
+        {
+          "id": "k3.2.q.subject-vs-id",
+          "q": "What is the difference between a subject, a version and a schema ID?",
+          "a": "A subject such as `orders-value` groups versions that evolve together. A version number identifies one entry in that subject. A schema ID identifies a schema within one registry context. The same ID can appear under two subjects with different version numbers. The default Confluent prefix carries the ID."
+        },
+        {
+          "id": "k3.2.q.wire-format",
+          "q": "How does Confluent encode a non-null value by default? What goes wrong if a reader treats the entire value as plain JSON or Avro?",
+          "a": "The value starts with a magic byte `0` and a 4-byte schema ID in big-endian order. For Protobuf, message indexes follow. The encoded data comes last.\n\nA JSON parser rejects the leading zero byte. A plain Avro decoder can mistake the prefix for data and fail or silently return wrong values. Use a deserializer that understands the prefix and can look up the writer schema."
+        },
+        {
+          "id": "k3.2.q.backward-vs-forward",
+          "q": "Explain `BACKWARD` and `FORWARD` compatibility. Which clients do you upgrade first in each case?",
+          "a": "With `BACKWARD`, a new reader can read data from the previous schema. Upgrade consumers first, then producers. For example, a new Avro reader can supply a default for a field that old records lack.\n\nWith `FORWARD`, the previous reader can read data from the new schema. Upgrade producers first. Before you upgrade consumers, check whether they can read any older records they might replay. `FULL` checks both directions for the latest pair of versions."
+        },
+        {
+          "id": "k3.2.q.add-required-field",
+          "q": "What goes wrong if a producer adds an Avro field without a default under `BACKWARD` with automatic registration on?",
+          "a": "A new reader cannot fill the missing field in old records. When the serializer tries to register the new schema, the registry rejects it. The send fails before Kafka receives that record. Setting `NONE` would allow registration but leave readers vulnerable during replay. Give the field a meaningful default or migrate to a new topic."
+        },
+        {
+          "id": "k3.2.q.transitive",
+          "q": "Why can `BACKWARD` be unsafe for a compacted topic, and what do you use instead?",
+          "a": "`BACKWARD` checks only the latest version. Suppose version 1 has an Avro string field `a` and version 2 removes it. Version 3 adds `a` as an `int` with default `0`. Both adjacent checks pass.\n\nCompaction can leave a version 1 record as the latest value for a key. The version 3 reader finds a string where it expects an integer. The default helps only when the field is absent. `BACKWARD_TRANSITIVE` also checks version 1 and rejects version 3."
+        },
+        {
+          "id": "k3.2.q.multiple-types",
+          "q": "You want `OrderCreated`, `OrderPaid` and `OrderShipped` in one topic to keep their order per key. How do you set up the schemas?",
+          "a": "For Avro, use one value subject for the `orders` topic. Without an explicit association, current Confluent Java clients fall back to `TopicNameStrategy` and use `orders-value`. Register each event type under its own subject. Register a union in `orders-value` with a reference to each type and its version.\n\nSet `auto.register.schemas=false` and `use.latest.version=true` so the serializer selects the union. Use the same order ID as the key and keep partition routing stable. Kafka preserves order within a partition. The registry does not control partitioning."
+        },
+        {
+          "id": "k3.2.q.reuse-field-number",
+          "q": "What goes wrong if a developer deletes Protobuf field 4 and later adds a new field with number 4 and a different meaning?",
+          "a": "Protobuf encodes the field number and wire type. If both uses have the same encoding, new code can silently interpret an old value with the wrong meaning. A different wire type can cause a reader to treat the field as unknown. Even a transitive check cannot detect every change in meaning. Mark deleted numbers and names as `reserved` and assign a fresh number to the new field."
+        }
+      ],
+      "explainers": [],
+      "practice": [
+        {
+          "id": "k3.2.pr.start-registry",
+          "task": "Use Bash with Docker, curl and `od`. Run all five tasks in the same shell. Start with unused container names and a free local port `18081`. In Git Bash on Windows, run `export MSYS_NO_PATHCONV=1` first.\n\n- `docker run -d --name k32-kafka -p 127.0.0.1:18081:8081 apache/kafka:4.4.0`\n- `docker run -d --name k32-registry --network container:k32-kafka -e SCHEMA_REGISTRY_HOST_NAME=localhost -e SCHEMA_REGISTRY_LISTENERS=http://0.0.0.0:8081 -e SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS=localhost:9092 confluentinc/cp-schema-registry:8.4.1`\n- `sr=http://127.0.0.1:18081`\n- `curl -fsS --retry 30 --retry-delay 2 --retry-connrefused \"$sr/config\"`\n- `docker exec k32-kafka /opt/kafka/bin/kafka-configs.sh --bootstrap-server localhost:9092 --describe --entity-type topics --entity-name _schemas`\n- `docker exec k32-kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --topic orders --partitions 1 --replication-factor 1`",
+          "check": "The registry reports `BACKWARD`. The `_schemas` topic shows `cleanup.policy=compact`. Kafka confirms that it created `orders`."
+        },
+        {
+          "id": "k3.2.pr.check-compatibility",
+          "task": "Set the content type and register version 1 of `orders-value`. Then test two candidate versions without registering them.\n\n- `content='Content-Type: application/vnd.schemaregistry.v1+json'`\n- `curl -fsS -H \"$content\" --data '{\"schema\":\"{\\\"type\\\":\\\"record\\\",\\\"name\\\":\\\"Order\\\",\\\"fields\\\":[{\\\"name\\\":\\\"id\\\",\\\"type\\\":\\\"string\\\"}]}\"}' \"$sr/subjects/orders-value/versions\"`\n- `curl -fsS -H \"$content\" --data '{\"schema\":\"{\\\"type\\\":\\\"record\\\",\\\"name\\\":\\\"Order\\\",\\\"fields\\\":[{\\\"name\\\":\\\"id\\\",\\\"type\\\":\\\"string\\\"},{\\\"name\\\":\\\"qty\\\",\\\"type\\\":\\\"int\\\"}]}\"}' \"$sr/compatibility/subjects/orders-value/versions/latest\"`\n- `curl -fsS -H \"$content\" --data '{\"schema\":\"{\\\"type\\\":\\\"record\\\",\\\"name\\\":\\\"Order\\\",\\\"fields\\\":[{\\\"name\\\":\\\"id\\\",\\\"type\\\":\\\"string\\\"},{\\\"name\\\":\\\"qty\\\",\\\"type\\\":\\\"int\\\",\\\"default\\\":1}]}\"}' \"$sr/compatibility/subjects/orders-value/versions/latest\"`",
+          "check": "The first call returns a schema ID. Note its value. Without a default for `qty`, the check returns `{\"is_compatible\":false}`. With `\"default\":1`, it returns `{\"is_compatible\":true}`."
+        },
+        {
+          "id": "k3.2.pr.wire-bytes",
+          "task": "Produce one Avro record with the registry tools. Then print its first bytes in hexadecimal.\n\n- `docker exec -i k32-registry kafka-avro-console-producer --bootstrap-server localhost:9092 --topic orders --reader-property schema.registry.url=http://localhost:8081 --reader-property value.schema='{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"string\"}]}' <<< '{\"id\":\"A1\"}'`\n- `docker exec k32-kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic orders --from-beginning --max-messages 1 --timeout-ms 15000 | od -An -tx1 -N8`",
+          "check": "For schema ID 1, expect `00 00 00 00 01 04 41 31`. The first byte is zero. The next four bytes hold your ID in big-endian order. Avro encodes length 2 as `04`, followed by `41 31` for `A1`."
+        },
+        {
+          "id": "k3.2.pr.no-auto-register",
+          "task": "Try to produce with a schema that the registry does not have, with auto registration off.\n\n- `docker exec -i k32-registry kafka-avro-console-producer --bootstrap-server localhost:9092 --topic orders --reader-property schema.registry.url=http://localhost:8081 --reader-property auto.register.schemas=false --reader-property value.schema='{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"string\"},{\"name\":\"note\",\"type\":\"string\"}]}' <<< '{\"id\":\"A2\",\"note\":\"x\"}'`\n- Run `curl -fsS \"$sr/subjects/orders-value/versions\"`.",
+          "check": "The producer reports a schema lookup failure. The versions list stays `[1]`. The serializer did not register the new schema."
+        },
+        {
+          "id": "k3.2.pr.full-transitive",
+          "task": "Register version 2 without `id`. Test a candidate that brings `id` back as an integer with a default. Compare `FULL` with `FULL_TRANSITIVE` on the subject.\n\n- `curl -fsS -H \"$content\" --data '{\"schema\":\"{\\\"type\\\":\\\"record\\\",\\\"name\\\":\\\"Order\\\",\\\"fields\\\":[]}\"}' \"$sr/subjects/orders-value/versions\"`\n- `candidate='{\"schema\":\"{\\\"type\\\":\\\"record\\\",\\\"name\\\":\\\"Order\\\",\\\"fields\\\":[{\\\"name\\\":\\\"id\\\",\\\"type\\\":\\\"int\\\",\\\"default\\\":0}]}\"}'`\n- `curl -fsS -X PUT -H \"$content\" --data '{\"compatibility\":\"FULL\"}' \"$sr/config/orders-value\"`\n- `curl -fsS -H \"$content\" --data \"$candidate\" \"$sr/compatibility/subjects/orders-value/versions\"`\n- `curl -fsS -X PUT -H \"$content\" --data '{\"compatibility\":\"FULL_TRANSITIVE\"}' \"$sr/config/orders-value\"`\n- `curl -fsS -H \"$content\" --data \"$candidate\" \"$sr/compatibility/subjects/orders-value/versions\"`\n\nAfter the checks, remove the two practice containers with `docker rm -f k32-registry && docker rm -f k32-kafka`.",
+          "check": "The check under `FULL` returns `true`. Version 2 ignores the extra field, and the candidate supplies `0` when `id` is absent. The check under `FULL_TRANSITIVE` returns `false` because version 1 uses a string for `id`."
+        }
+      ]
+    },
+    {
+      "id": "k3.3",
+      "title": "Retention, log compaction and tiered storage",
+      "before": [
+        "k1.1"
+      ],
+      "plain": "Retention is like a photo album with a page limit. The delete policy discards the oldest pages, and compaction gradually removes older photos of each person. Tiered storage keeps older pages in an archive that you can still open.",
+      "subtopics": [
+        {
+          "id": "k3.3.sub.cleanup-policies",
+          "label": "Cleanup policies",
+          "details": "The topic setting `cleanup.policy` tells the broker how to remove old data from each partition. It accepts these values:\n\n- `delete` (the default): the broker deletes whole old segments when they pass the time or the size limit.\n- `compact`: the log cleaner removes older values of each key. A delete marker can remove the last value too.\n- `compact,delete`: the cleaner compacts the log, and the broker also deletes segments that pass the retention limits.\n- An empty list (Kafka 4.2 or later, KIP-1161): no automatic removal from the full history. Explicit deletes still work, and tiered storage can still clear local copies.\n\nThe broker default is `log.cleanup.policy`. Kafka uses `compact` for its own internal topics, for example `__consumer_offsets`. K1.1 introduced segments and retention, and this topic goes deeper."
+        },
+        {
+          "id": "k3.3.sub.time-size-retention",
+          "label": "Time and size retention",
+          "details": "With `delete`, `retention.ms` defaults to 7 days and `retention.bytes` defaults to -1 (no size limit). Each limit applies to each partition replica. Either limit can trigger deletion, so a size limit can remove records before the time limit.\n\nThe broker checks whole segments from oldest to newest. For time, the largest record timestamp in the segment must be more than `retention.ms` in the past. A future timestamp can block time retention for that segment and every newer one. For size, the broker counts the active segment too. It removes a segment only if at least `retention.bytes` would remain.\n\nEach check stops at the first ineligible segment. The broker keeps any segment with offsets at or above the high watermark (K1.2). By default, it checks every 5 minutes (`log.retention.check.interval.ms`). It advances the log start offset before it deletes the files, with a default delay of 1 minute (`file.delete.delay.ms`)."
+        },
+        {
+          "id": "k3.3.sub.segment-roll",
+          "label": "Segment roll and the active segment",
+          "details": "The broker appends records to the newest segment, the active segment. A roll closes it and opens a new one. On append, the broker rolls if the new batch would exceed `segment.bytes` (default 1 GiB). It also checks the time between the first and incoming batch timestamps against `segment.ms` (default 7 days). On compacted topics, the smaller of `segment.ms` and `max.compaction.lag.ms` sets this time limit.\n\nRetention can also cause a roll without a new write. On a local `delete` topic, all segments can expire, including the nonempty active segment. If the high watermark has reached the log end, the broker opens an empty segment before it deletes them all. It keeps the final empty segment.\n\nThe cleaner never compacts the active segment. On a quiet `compact` topic, records can stay there past the time limit until another append triggers a roll. Smaller segments can make records eligible sooner, at the cost of more files and open file handles."
+        },
+        {
+          "id": "k3.3.sub.log-cleaner",
+          "label": "The log cleaner",
+          "details": "The log cleaner runs in each broker with one thread by default (`log.cleaner.threads`). A checkpoint marks the first dirty offset, where new work starts. Before it lies the clean section, which the cleaner has already processed. The cleaner excludes the active segment and stops at the last stable offset (K2.2). It also excludes segments with records younger than `min.compaction.lag.ms` and all later segments.\n\nThe dirty ratio divides eligible dirty bytes by the sum of clean bytes and eligible dirty bytes. The ratio must exceed `min.cleanable.dirty.ratio` (default 0.5), unless the partition has eligible bytes and exceeds `max.compaction.lag.ms`. Kafka checks that lag using the earliest first-batch timestamp among closed dirty segments. The thread picks the eligible partition with the highest ratio.\n\nThe thread builds an offset map from the dirty records it can process. It stores the last offset for each key, using 24 bytes per entry by default. The threads share `log.cleaner.dedupe.buffer.size` (128 MiB by default). The cleaner recopies segments from the start, including the clean section, and drops records with a newer offset in the map. It replaces the files one group at a time."
+        },
+        {
+          "id": "k3.3.sub.tombstones",
+          "label": "Tombstones and delete retention",
+          "details": "A tombstone is a record with a key and a null value. On a compacted topic, it tells the cleaner to remove older records with that key. The text \"null\" is a value and does not delete the key.\n\nSuppose the tombstone stays the latest record for its key on a `compact` topic. Since Kafka 3.1 (KIP-534), the first pass that keeps it sets a deadline in its batch, the delete horizon. The cleaner adds `delete.retention.ms` (default 1 day) to the pass start time. The next pass that processes it at or after that deadline removes it. The deadline alone never starts a pass, so a quiet partition can keep it much longer.\n\nA later record for the same key can replace a tombstone before the deadline. With `compact,delete`, retention can also remove the whole segment. To rebuild state from a `compact` topic, finish the scan within `delete.retention.ms` or risk missing a delete."
+        },
+        {
+          "id": "k3.3.sub.compaction-guarantees",
+          "label": "Compaction guarantees",
+          "details": "With `compact` alone, the latest value for each key stays in its partition until another record replaces or deletes it. Compaction preserves the order and offsets of the remaining records. A read from a gap starts at the next available record.\n\nCompaction runs in the background. Consumers can see several values of a key before a pass, and slow consumers can miss intermediate updates. A consumer that finishes a full scan within `delete.retention.ms` can rebuild the current state. It does not have to see every tombstone.\n\nThe broker rejects records without keys on compacted topics with `INVALID_RECORD`. Route each key to the same partition. If you add partitions, a key can move and its old value can stay in the old partition."
+        },
+        {
+          "id": "k3.3.sub.compaction-uses",
+          "label": "Uses of compaction",
+          "details": "Use compaction when a topic holds the current state of each key, not a history of events:\n\n- `__consumer_offsets`: the group coordinator stores the committed offset of each group and partition under one key.\n- Kafka Streams changelog topics: a key-value store uses `compact`. A windowed store uses `delete,compact`, with a retention of 24 hours plus the window retention.\n- Change data capture (CDC): by default, the Debezium PostgreSQL connector follows a delete event with a tombstone for the row key (K4.2).\n- Lookup tables and caches, for example the current price of each product. A new service reads the topic from the start to build its own copy.\n\nIn distributed mode, Kafka Connect also keeps its configs, source offsets and status in compacted topics."
+        },
+        {
+          "id": "k3.3.sub.tiered-storage",
+          "label": "Tiered storage",
+          "details": "Tiered storage (KIP-405) keeps recent segments on the broker disks and copies closed segments to a remote store, for example Amazon S3. It came as early access in Kafka 3.6 and became production-ready in Kafka 3.9. Clients do not change: the broker reads old data from the remote store when a consumer asks for it.\n\nTwo plugin interfaces do the work. `RemoteStorageManager` copies, reads and deletes segment files in the remote store, and Apache Kafka ships no production plugin for it. You install one, for example the open-source plugin from Aiven for S3, Google Cloud Storage and Azure Blob Storage. `RemoteLogMetadataManager` tracks the remote segments, and the default plugin keeps this metadata in the internal topic `__remote_log_metadata`.\n\nSet `remote.log.storage.system.enable=true` on the brokers, and then `remote.storage.enable=true` on each topic. `local.retention.ms` and `local.retention.bytes` set local time and size limits. The default of -2 inherits `retention.ms` and `retention.bytes` respectively. Set shorter local retention to save disk. With remote copying enabled, the broker normally keeps a local segment until its upload succeeds. For `delete`, `retention.ms` and `retention.bytes` limit the full history across both tiers."
+        },
+        {
+          "id": "k3.3.sub.tiered-limits-sizing",
+          "label": "Tiered storage limits and disk sizing",
+          "details": "Kafka 4.4 accepts tiered storage with `cleanup.policy=delete` or an empty policy. It rejects `compact` and `compact,delete`. Segments without producer snapshot files lack support, which can affect topics from before Kafka 2.8. Before you disable tiered storage across a cluster, disable it on all topics that use it. See the 4.4 operations guide for the separate steps to keep remote logs read-only or to delete them.\n\nBy default, the leader can upload a closed, stable segment soon after a roll. Kafka 4.4 adds `remote.copy.lag.ms` and `remote.copy.lag.bytes` (KIP-1241) to delay uploads. This reduces the overlap between the tiers. A read that misses the local cache can add latency and request fees.\n\nEstimate local disk use from the stored write rate times local retention time times the replication factor. Allow space for segment boundaries, uploads, deletion delays, indexes, growth and repairs. K5.2 covers sizing."
+        }
+      ],
+      "links": {
+        "basic": [
+          {
+            "id": "k3.3.link.confluent-compaction-video",
+            "title": "Topic Compaction (Apache Kafka Internal Architecture course)",
+            "url": "https://developer.confluent.io/courses/architecture/compaction/",
+            "source": "Confluent Developer",
+            "type": "video",
+            "date": "current course page (checked 2026-12-21)",
+            "visual": "video",
+            "about": "An 11-minute video by Jun Rao, with a transcript and one diagram for each step of a cleaning pass. It shows the segments to clean, the offset map, the delete and keep steps and the swap. It explains the two-stage removal of tombstones and transaction markers, and the triggers `min.cleanable.dirty.ratio`, `min.compaction.lag.ms` and `max.compaction.lag.ms`. The page has an erratum for one condition at 8:56. It does not cover tiered storage or the empty cleanup policy, and it gives no configuration commands.",
+            "covers": [
+              "Cleanup policies",
+              "The log cleaner",
+              "Tombstones and delete retention",
+              "Compaction guarantees",
+              "Uses of compaction"
+            ]
+          },
+          {
+            "id": "k3.3.link.conduktor-compaction",
+            "title": "Kafka topic configuration: log compaction",
+            "url": "https://www.conduktor.io/kafka/kafka-topic-configuration-log-compaction",
+            "source": "Conduktor (Learn Apache Kafka)",
+            "type": "tutorial",
+            "date": "current page (checked 2026-12-21)",
+            "visual": "diagram",
+            "about": "A short lesson with diagrams of delete and compact, and of the cleaner threads. It lists the guarantees and a section on what compaction does not do, for example remove duplicates at write time. It has a table of settings and a tombstone section. The table names `log.segment.ms`, but the broker property is `log.roll.ms`, and Kafka 4.1 deprecated `log.cleaner.enable`. It does not explain the offset map, the delete horizon or tiered storage.",
+            "covers": [
+              "Cleanup policies",
+              "The log cleaner",
+              "Tombstones and delete retention",
+              "Compaction guarantees"
+            ]
+          },
+          {
+            "id": "k3.3.link.digitalis-tiered",
+            "title": "How Kafka tiered storage moves old segments to object storage",
+            "url": "https://digitalis.io/post/how-kafka-tiered-storage-moves-old-segments-to-object-storage",
+            "source": "Digitalis",
+            "type": "article",
+            "date": "2026-08-14 (article byline), 2026-08-19 (page header)",
+            "visual": "diagram",
+            "about": "A diagram shows the local and remote tiers. The article covers the two plugins, broker and topic settings, and a cost model for 40 MB/s over 30 days. It omits KIP-1241. Its limit of one remote partition per fetch predates Kafka 4.2 (KAFKA-14915). Kafka 4.4 still excludes compacted topics, as the article warns.",
+            "covers": [
+              "Tiered storage",
+              "Tiered storage limits and disk sizing"
+            ]
+          }
+        ],
+        "moderate": [
+          {
+            "id": "k3.3.link.docs-design-compaction",
+            "title": "Design: Log Compaction",
+            "url": "https://kafka.apache.org/44/design/design/#log-compaction",
+            "source": "Apache Kafka docs",
+            "type": "docs",
+            "date": "current docs for 4.4 (checked 2026-12-21)",
+            "visual": "diagram",
+            "about": "The primary source. It has two diagrams: the log with its tail and head and the delete retention point, and a segment before and after compaction. It lists the guarantees, the cleaner steps and the 24 bytes for each key in the offset map. It explains how `max.compaction.lag.ms` makes the active segment roll, and which metrics to watch. It calls the clean part the tail and the dirty part the head. It does not cover tiered storage or the delete horizon of KIP-534.",
+            "covers": [
+              "The log cleaner",
+              "Compaction guarantees",
+              "Tombstones and delete retention",
+              "Uses of compaction",
+              "Segment roll and the active segment"
+            ]
+          },
+          {
+            "id": "k3.3.link.docs-topic-configs",
+            "title": "Topic Configs",
+            "url": "https://kafka.apache.org/44/configuration/topic-configs/",
+            "source": "Apache Kafka docs",
+            "type": "reference",
+            "date": "current docs for 4.4 (checked 2026-12-21)",
+            "visual": "",
+            "about": "The reference for every topic setting in this topic, with defaults and valid values. It lists `cleanup.policy`, `retention.ms`, `retention.bytes`, `segment.ms`, `segment.bytes`, the compaction settings, `delete.retention.ms`, `local.retention.*`, `remote.storage.enable` and `remote.copy.lag.*`. It says that `retention.bytes` applies to each partition, and what an empty cleanup policy means. It does not show a cleaner pass.",
+            "covers": [
+              "Cleanup policies",
+              "Time and size retention",
+              "Segment roll and the active segment",
+              "Tiered storage"
+            ]
+          },
+          {
+            "id": "k3.3.link.strimzi-segment-retention",
+            "title": "Deep dive into Apache Kafka storage internals: segments, rolling and retention",
+            "url": "https://strimzi.io/blog/2021/12/17/kafka-segment-retention/",
+            "source": "Strimzi blog",
+            "type": "article",
+            "date": "2021-12-17",
+            "visual": "diagram",
+            "about": "The author inspects a real partition with `kafka.tools.DumpLogSegments` and explains the size and time limits for a roll. A timeline shows how the 5-minute retention check can delay deletion. The article predates Kafka 4.4 and omits tiered storage. In Kafka 4.4, retention can also roll an expired active segment without a new write.",
+            "covers": [
+              "Time and size retention",
+              "Segment roll and the active segment"
+            ]
+          },
+          {
+            "id": "k3.3.link.docs-tiered-storage",
+            "title": "Tiered Storage",
+            "url": "https://kafka.apache.org/44/operations/tiered-storage/",
+            "source": "Apache Kafka docs",
+            "type": "docs",
+            "date": "current docs for 4.4 (checked 2026-12-21)",
+            "visual": "",
+            "about": "The operations page for Kafka 4.4. It explains the broker and topic settings and a quick start with the `LocalTieredStorage` test plugin. It also shows how to make remote data read-only or delete it, the delayed upload of KIP-1241, and the limits. It does not compare plugins, and it gives no cost or latency numbers.",
+            "covers": [
+              "Tiered storage",
+              "Tiered storage limits and disk sizing"
+            ]
+          },
+          {
+            "id": "k3.3.link.streams-internal-topics",
+            "title": "Managing Streams Application Topics",
+            "url": "https://kafka.apache.org/44/streams/developer-guide/manage-topics/",
+            "source": "Apache Kafka docs",
+            "type": "docs",
+            "date": "current docs for 4.4 (checked 2026-12-21)",
+            "visual": "",
+            "about": "A short page that lists the cleanup policy of each Kafka Streams internal topic. Repartition topics use `delete`, and the changelogs use `compact` for key-value stores, `delete,compact` for windowed stores, and `compact` with a compaction lag for versioned stores. It does not explain how compaction works. K4.3 covers Kafka Streams.",
+            "covers": [
+              "Uses of compaction",
+              "Cleanup policies"
+            ]
+          }
+        ],
+        "expert": [
+          {
+            "id": "k3.3.link.kip-405",
+            "title": "KIP-405: Kafka Tiered Storage",
+            "url": "https://cwiki.apache.org/confluence/spaces/KAFKA/pages/97554472/KIP-405+Kafka+Tiered+Storage",
+            "source": "Apache Kafka wiki (KIP)",
+            "type": "reference",
+            "date": "last updated 2025-06-11",
+            "visual": "diagram",
+            "about": "KIP-405 describes the plugins, metadata topic, copy and read paths, and follower behaviour. A test with 12 TB per broker measured a rebuild of 2 minutes with tiered storage and 230 minutes without it. These are test results. The proposal includes ZooKeeper-era details and omits the Kafka 4.4 upload settings.",
+            "covers": [
+              "Tiered storage",
+              "Tiered storage limits and disk sizing"
+            ]
+          },
+          {
+            "id": "k3.3.link.kip-534",
+            "title": "KIP-534: Retain tombstones and transaction markers for approximately delete.retention.ms milliseconds",
+            "url": "https://cwiki.apache.org/confluence/spaces/KAFKA/pages/127406006/KIP-534+Retain+tombstones+and+transaction+markers+for+approximately+delete.retention.ms+milliseconds",
+            "source": "Apache Kafka wiki (KIP)",
+            "type": "reference",
+            "date": "2019-10-18 (shipped in Kafka 3.1)",
+            "visual": "",
+            "about": "Explains why the old tombstone timing failed, with tombstones that left too early or stayed forever. It also shows the fix: the cleaner writes a delete horizon into the batch header. It covers transaction markers too. It is short and technical, and it does not explain the rest of compaction.",
+            "covers": [
+              "Tombstones and delete retention"
+            ]
+          },
+          {
+            "id": "k3.3.link.ts-ga-notes",
+            "title": "Kafka Tiered Storage GA Release Notes",
+            "url": "https://cwiki.apache.org/confluence/spaces/KAFKA/pages/315494647/Kafka+Tiered+Storage+GA+Release+Notes",
+            "source": "Apache Kafka wiki",
+            "type": "reference",
+            "date": "last updated 2025-04-01",
+            "visual": "",
+            "about": "The feature list and the limits of the 3.9 GA release. It covers the cluster and topic switches, metrics, quotas, JBOD support and MirrorMaker 2. It also gives the rules for topics from before Kafka 2.8. Its one-remote-partition fetch limit predates Kafka 4.2. It does not cover later changes, for example KIP-1241 in Kafka 4.4.",
+            "covers": [
+              "Tiered storage",
+              "Tiered storage limits and disk sizing"
+            ]
+          },
+          {
+            "id": "k3.3.link.log-cleaner-manager-source",
+            "title": "LogCleanerManager.java (Apache Kafka 4.4.0)",
+            "url": "https://github.com/apache/kafka/blob/4.4.0/storage/src/main/java/org/apache/kafka/storage/internals/log/LogCleanerManager.java",
+            "source": "apache/kafka on GitHub",
+            "type": "repo",
+            "date": "tag 4.4.0 (checked 2026-12-21)",
+            "visual": "",
+            "about": "`grabFilthiestCompactedLog` filters partitions by dirty ratio or maximum lag. `cleanableOffsets` limits a pass by the last stable offset, the active segment and `min.compaction.lag.ms`. This class schedules cleaning but does not decide which tombstones to drop.",
+            "covers": [
+              "The log cleaner"
+            ]
+          },
+          {
+            "id": "k3.3.link.cleaner-source",
+            "title": "Cleaner.java (Apache Kafka 4.4.0)",
+            "url": "https://github.com/apache/kafka/blob/4.4.0/storage/src/main/java/org/apache/kafka/storage/internals/log/Cleaner.java",
+            "source": "apache/kafka on GitHub",
+            "type": "repo",
+            "date": "tag 4.4.0 (checked 2026-12-22)",
+            "visual": "",
+            "about": "`doClean` builds the offset map and recopies segments. `shouldRetainRecord` checks both the latest offset for a key and the delete horizon for a tombstone. This file does not select the next partition to clean.",
+            "covers": [
+              "The log cleaner",
+              "Tombstones and delete retention",
+              "Compaction guarantees"
+            ]
+          },
+          {
+            "id": "k3.3.link.unified-log-source",
+            "title": "UnifiedLog.java (Apache Kafka 4.4.0)",
+            "url": "https://github.com/apache/kafka/blob/4.4.0/storage/src/main/java/org/apache/kafka/storage/internals/log/UnifiedLog.java",
+            "source": "apache/kafka on GitHub",
+            "type": "repo",
+            "date": "tag 4.4.0 (checked 2026-12-21)",
+            "visual": "",
+            "about": "The source of time, size and log start offset retention. `deletableSegments` stops at the high watermark and at the first segment that cannot go. `deleteSegments` rolls a new segment before it deletes all old ones. `deleteRetentionMsBreachedSegments` uses the largest record timestamp. It also shows how local retention works for tiered topics. It does not cover the cleaner pass.",
+            "covers": [
+              "Time and size retention",
+              "Segment roll and the active segment",
+              "Tiered storage"
+            ]
+          },
+          {
+            "id": "k3.3.link.aiven-tiered-storage-plugin",
+            "title": "Tiered Storage for Apache Kafka (Aiven-Open/tiered-storage-for-apache-kafka)",
+            "url": "https://github.com/Aiven-Open/tiered-storage-for-apache-kafka",
+            "source": "Aiven on GitHub",
+            "type": "repo",
+            "date": "current repository (checked 2026-12-21)",
+            "visual": "",
+            "about": "The Apache 2.0 plugin supports S3, Google Cloud Storage and Azure Blob Storage. The README covers broker settings, chunking, caching, compression, encryption and upload limits. It links to demos and a separate release policy for Kafka compatibility. It does not explain broker retention checks.",
+            "covers": [
+              "Tiered storage"
+            ]
+          }
+        ],
+        "more": [
+          {
+            "id": "k3.3.link.confluent-tiered-video",
+            "title": "Tiered Storage (Apache Kafka Internal Architecture course)",
+            "url": "https://developer.confluent.io/courses/architecture/tiered-storage/",
+            "source": "Confluent Developer",
+            "type": "video",
+            "date": "current course page (checked 2026-12-21)",
+            "visual": "video",
+            "about": "An 8-minute video by Jun Rao on why tiered storage helps: cost, elasticity and isolation of old reads. It describes the Confluent Platform feature, with `confluent.tier.*` settings and the `_confluent-tier-state` topic. It says that the Apache Kafka work was still in progress. Use it for the ideas, not for Apache Kafka settings.",
+            "covers": [
+              "Tiered storage"
+            ]
+          },
+          {
+            "id": "k3.3.link.release-3-9",
+            "title": "Apache Kafka 3.9.0 Release Announcement",
+            "url": "https://kafka.apache.org/blog/2024/11/06/apache-kafka-3.9.0-release-announcement/",
+            "source": "Apache Kafka blog",
+            "type": "article",
+            "date": "2024-11-06",
+            "visual": "",
+            "about": "The release that made tiered storage production-ready. It lists KIP-950 (turn off tiered storage on a topic), KIP-956 (upload and download quotas) and KIP-1005. It does not explain how tiered storage works.",
+            "covers": [
+              "Tiered storage"
+            ]
+          },
+          {
+            "id": "k3.3.link.release-4-4",
+            "title": "Apache Kafka 4.4.0 Release Announcement",
+            "url": "https://kafka.apache.org/blog/2026/10/22/apache-kafka-4.4.0-release-announcement/",
+            "source": "Apache Kafka blog",
+            "type": "article",
+            "date": "2026-10-22",
+            "visual": "",
+            "about": "The announcement lists KIP-1241 and the delayed upload settings `remote.copy.lag.ms` and `remote.copy.lag.bytes`. It does not explain how to set up tiered storage.",
+            "covers": [
+              "Tiered storage limits and disk sizing"
+            ]
+          },
+          {
+            "id": "k3.3.link.upgrade-notes",
+            "title": "Upgrading",
+            "url": "https://kafka.apache.org/44/getting-started/upgrade/",
+            "source": "Apache Kafka docs",
+            "type": "docs",
+            "date": "current docs for 4.4 (checked 2026-12-21)",
+            "visual": "",
+            "about": "The notable changes for each release. For this topic, read about the empty `cleanup.policy` in 4.2 and the deprecation of `log.cleaner.enable` in 4.1 (KIP-1148). Also read the tiered storage fixes in 4.3.2 and 4.4. Search the page for \"cleanup.policy\" and \"tiered\". It does not walk through a cleaner pass.",
+            "covers": [
+              "Cleanup policies",
+              "Tiered storage limits and disk sizing"
+            ]
+          },
+          {
+            "id": "k3.3.link.broker-configs",
+            "title": "Broker Configs",
+            "url": "https://kafka.apache.org/44/configuration/broker-configs/#log.retention.check.interval.ms",
+            "source": "Apache Kafka docs",
+            "type": "reference",
+            "date": "current docs for 4.4 (checked 2026-12-21)",
+            "visual": "",
+            "about": "Look up `log.retention.check.interval.ms`, `log.cleaner.threads`, `log.cleaner.dedupe.buffer.size`, `log.cleaner.backoff.ms` and `log.cleaner.io.max.bytes.per.second`. The page also documents `remote.log.*` settings. It gives descriptions and defaults without a walkthrough of a cleaning pass.",
+            "covers": [
+              "The log cleaner",
+              "Time and size retention",
+              "Tiered storage"
+            ]
+          },
+          {
+            "id": "k3.3.link.aiven-16-ways",
+            "title": "16 Ways Tiered Storage Makes Apache Kafka Simpler, Better, and Cheaper",
+            "url": "https://aiven.io/blog/16-ways-tiered-storage-makes-kafka-better",
+            "source": "Aiven blog",
+            "type": "article",
+            "date": "2025-02-06",
+            "visual": "diagram",
+            "about": "A long post by Stanislav Kozlovski on the benefits of KIP-405: faster recovery, less data to move, lower cost and less load on disks. The estimate of 3-9x cheaper storage uses vendor prices. It omits the Kafka 4.4 upload settings.",
+            "covers": [
+              "Tiered storage",
+              "Tiered storage limits and disk sizing"
+            ]
+          },
+          {
+            "id": "k3.3.link.warpstream-tiered",
+            "title": "Tiered Storage Won't Fix Kafka",
+            "url": "https://www.warpstream.com/blog/tiered-storage-wont-fix-kafka",
+            "source": "WarpStream blog",
+            "type": "article",
+            "date": "2024-04-28",
+            "visual": "diagram",
+            "about": "An opinion from a company that sells a Kafka-compatible system on object storage. It argues that tiered storage leaves the cost of replication between zones and the local disks in place. It predates general availability in Kafka 3.9 and omits delayed uploads. Read it as a counterweight, not as a neutral source.",
+            "covers": [
+              "Tiered storage limits and disk sizing"
+            ]
+          },
+          {
+            "id": "k3.3.link.debezium-tombstones",
+            "title": "Debezium connector for PostgreSQL",
+            "url": "https://debezium.io/documentation/reference/stable/connectors/postgresql.html",
+            "source": "Debezium docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-21)",
+            "visual": "",
+            "about": "Search for `tombstones.on.delete`. By default, the connector writes a delete event and then a tombstone for the row key. The page covers the connector and omits the cleaner schedule. K4.2 covers Debezium.",
+            "covers": [
+              "Uses of compaction",
+              "Tombstones and delete retention"
+            ]
+          }
+        ],
+        "notRecommended": [
+          {
+            "id": "k3.3.link.conduktor-retention",
+            "title": "Kafka topic configuration: log retention",
+            "url": "https://www.conduktor.io/kafka/kafka-topic-configuration-log-retention",
+            "source": "Conduktor (Learn Apache Kafka)",
+            "type": "tutorial",
+            "date": "current page (checked 2026-12-21)",
+            "visual": "diagram",
+            "about": "A short lesson with diagrams of time and size retention. It omits the high watermark check.",
+            "covers": [
+              "Time and size retention"
+            ],
+            "reason": "It says that time retention looks at the last modified time of the segment file. Since Kafka 0.10.1, the broker uses the largest record timestamp, and the file time only for old segments without timestamps. It also says that the active segment does not count toward the byte limit, but the 4.4 source counts all segments. Use the Strimzi post and the Topic Configs page."
+          },
+          {
+            "id": "k3.3.link.tds-compacted-topics",
+            "title": "Log Compacted Topics in Apache Kafka",
+            "url": "https://medium.com/data-science/log-compacted-topics-in-apache-kafka-b1aa1e4665a7",
+            "source": "Towards Data Science (Medium)",
+            "type": "article",
+            "date": "unknown (could not open, checked 2026-12-22)",
+            "visual": "",
+            "about": "The title names compacted topics. We could not confirm which cleaner rules the article covers.",
+            "covers": [
+              "background"
+            ],
+            "reason": "Medium returned HTTP 403 without an account. Use the Confluent video or the Apache Kafka design page for a free explanation."
+          },
+          {
+            "id": "k3.3.link.ts-early-access-notes",
+            "title": "Kafka Tiered Storage Early Access Release Notes",
+            "url": "https://cwiki.apache.org/confluence/spaces/KAFKA/pages/263426307/Kafka+Tiered+Storage+Early+Access+Release+Notes",
+            "source": "Apache Kafka wiki",
+            "type": "reference",
+            "date": "last updated 2024-08-08",
+            "visual": "",
+            "about": "These notes cover early access in Kafka 3.6 and omit later changes to topic settings.",
+            "covers": [
+              "Tiered storage"
+            ],
+            "reason": "Out of date. It describes the 3.6 early access code, for example that you cannot turn off tiered storage on a topic. Kafka 3.9 removed that limit. Use the GA release notes and the 4.4 docs."
+          },
+          {
+            "id": "k3.3.link.courouge-compacted-topics",
+            "title": "Kafka Compacted Topics: How Compaction Works and How to Configure It",
+            "url": "https://floriancourouge.com/en/blog/kafka-compacted-topics",
+            "source": "Florian Courouge",
+            "type": "article",
+            "date": "2025-01-26, updated 2026-10-01",
+            "visual": "diagram",
+            "about": "A long article on compaction, tombstones and settings, with before and after tables. It does not show the Kafka 4.4 cleaner code.",
+            "covers": [
+              "The log cleaner",
+              "Tombstones and delete retention"
+            ],
+            "reason": "The main example labels the input as the active segment, although the text later explains that the cleaner skips it. Some configuration comments use French. See the Confluent video for a step-by-step example."
+          }
+        ]
+      },
+      "blogs": [
+        {
+          "id": "k3.3.blog.digital-turbine-tiered",
+          "title": "Optimizing Kafka with Tiered Storage",
+          "url": "https://www.digitalturbine.com/blog/kafka-tiered-storage",
+          "company": "Digital Turbine",
+          "source": "Digital Turbine Engineering Blog",
+          "date": "2026-03-31",
+          "problem": "Digital Turbine ran Kafka 3.9.1 with about five million writes per second across its clusters. Six hours of retention needed over 160 TB of fast disk, the main cost. The post focuses on two clusters with about two million messages per second each.",
+          "change": "The team used the Aiven plugin with Google Cloud Storage for 1 hour of local retention and 6 hours in total. It switched to local SSDs and reduced segment sizes from 1 GB to 200 MB for big topics and 50 MB for small ones. The post misnames the broker switch. Use `remote.log.storage.system.enable`.",
+          "result": "Digital Turbine reports that the three changes together reduced Kafka infrastructure costs by over 70%. It gives no cost breakdown by change. With tiered storage, a replacement broker needs to recover 1 hour of local data instead of 6 hours.",
+          "covers": [
+            "Tiered storage",
+            "Tiered storage limits and disk sizing",
+            "Segment roll and the active segment"
+          ]
+        }
+      ],
+      "choose": {
+        "when": [
+          {
+            "text": "Choose **delete** (the default) when each record is an event that stands alone, for example a click, a log line or a payment event.",
+            "why": "Consumers need the recent history for a fixed time. Time or size limits keep the disk use predictable."
+          },
+          {
+            "text": "Choose **compact** when the topic holds the current state of each key, for example a user profile, a price or a table row from CDC.",
+            "why": "A new consumer can rebuild state from the start. Allow space for the current values and for updates that await compaction."
+          },
+          {
+            "text": "Choose **compact,delete** for temporary state, such as Kafka Streams windowed stores.",
+            "why": "Compaction removes older values. Retention can remove the last value too, when its whole segment expires."
+          },
+          {
+            "text": "Choose **tiered storage** when a `delete` topic needs long retention, for example 30 days or more, but most consumers read only recent data.",
+            "why": "Remote storage can reduce local disk use and the amount of data a replacement broker needs from its peers."
+          },
+          {
+            "text": "Choose **an empty cleanup policy** (Kafka 4.2 or later) when a topic must keep every record forever, for example an audit log.",
+            "why": "It turns off automatic deletion in one setting. With tiered storage, the local retention limits still move old segments off the broker disks."
+          }
+        ],
+        "avoid": [
+          {
+            "text": "Avoid **compact** when consumers need every change, for example to audit each step of an order.",
+            "why": "The cleaner removes intermediate values, and a slow consumer can miss some updates. Use `delete` with enough retention, or keep the history in another store."
+          },
+          {
+            "text": "Avoid **compact** when the records have no key, or when the key does not identify one entity.",
+            "why": "The broker rejects a record without a key on a compacted topic. A key such as a date would keep only one record for each day."
+          },
+          {
+            "text": "Avoid **tiered storage** for compacted topics, for example changelogs and `__consumer_offsets`.",
+            "why": "Kafka 4.4 accepts tiered storage only with `cleanup.policy=delete` or an empty policy. It rejects the topic setting for `compact` and `compact,delete`."
+          },
+          {
+            "text": "Avoid **tiered storage** when consumers often read old data with tight latency limits.",
+            "why": "Remote reads can add latency and request fees when the cache misses. Keep frequently read data on local disks."
+          },
+          {
+            "text": "Avoid **long local retention** as a cheap archive when you can use tiered storage or a sink connector.",
+            "why": "Each local byte costs fast disk times the replication factor. A large local log also makes broker rebuilds and partition moves slow."
+          }
+        ],
+        "alternatives": [
+          {
+            "option": "**`cleanup.policy=delete`** (default)",
+            "chooseWhen": "Records are events, and consumers need a fixed time or size of history.",
+            "avoidWhen": "You must rebuild the current state of each key from the topic."
+          },
+          {
+            "option": "**`cleanup.policy=compact`**",
+            "chooseWhen": "The topic holds the latest value of each key: changelogs, CDC tables, caches.",
+            "avoidWhen": "You need every intermediate change, or the records have no key."
+          },
+          {
+            "option": "**`cleanup.policy=compact,delete`**",
+            "chooseWhen": "You can lose a key once its last segment expires.",
+            "avoidWhen": "Old keys must stay forever, or you need the full history."
+          },
+          {
+            "option": "**`delete` with tiered storage** (Kafka 3.9 or later)",
+            "chooseWhen": "Long retention, mostly recent reads, and a production plugin for your object store.",
+            "avoidWhen": "Compacted topics, frequent low-latency reads of old data, or no team to run the plugin."
+          },
+          {
+            "option": "**Empty `cleanup.policy`** (Kafka 4.2 or later)",
+            "chooseWhen": "A topic must keep all records forever, ideally with tiered storage.",
+            "avoidWhen": "Local disks must hold all of it, or the data has a legal deletion date."
+          },
+          {
+            "option": "**Sink to an archive** (for example a Kafka Connect sink to S3 or a lake table)",
+            "chooseWhen": "Analysts query old data with other tools, or the archive must outlive the cluster.",
+            "avoidWhen": "Consumers must replay old data with the Kafka API and the same offsets."
+          }
+        ]
+      },
+      "concerns": [],
+      "questions": [
+        {
+          "id": "k3.3.q.delete-vs-compact",
+          "q": "What is the difference between `cleanup.policy=delete` and `cleanup.policy=compact`? Give one topic for each.",
+          "a": "- **`delete`** removes whole old segments when they pass `retention.ms` or `retention.bytes`. Either limit can trigger deletion, regardless of keys. Example: a topic of page views.\n- **`compact`** keeps the latest value in each partition until another record replaces it or a tombstone deletes it. Example: a topic of user profiles keyed by user ID.\n\nWith `compact,delete`, Kafka does both. An empty policy (Kafka 4.2 or later) keeps everything."
+        },
+        {
+          "id": "k3.3.q.retention-late",
+          "q": "A topic has `retention.ms` of 1 hour. Why can a record still be on disk 3 hours after you wrote it?",
+          "a": "The broker deletes whole segments. A segment expires by time only when its largest record timestamp is older than `retention.ms`. Later writes can keep the segment fresh. A future timestamp can delay deletion further. Even after expiry, the broker checks periodically (every 5 minutes by default) and delays file deletion (1 minute by default).\n\nIf writes stop and all segments expire below the high watermark, the broker can roll an empty segment and remove the old ones."
+        },
+        {
+          "id": "k3.3.q.retention-bytes",
+          "q": "A topic has 12 partitions, replication factor 3, `retention.bytes=10737418240` (10 GiB) and `segment.bytes` of 1 GiB. About how much disk can it use in the whole cluster?",
+          "a": "Assume size alone triggers deletion, and the high watermark allows it. After a check, each replica can hold almost 11 GiB because removing another whole segment would leave less than 10 GiB. With 12 partitions and 3 replicas each, the live logs can use almost 396 GiB. This estimate excludes indexes and files awaiting deletion. Writes between checks can raise disk use further, and time retention can reduce it."
+        },
+        {
+          "id": "k3.3.q.compaction-guarantees",
+          "q": "What does log compaction guarantee, and what does it not guarantee?",
+          "a": "It guarantees:\n\n- With `compact` alone, each partition keeps the latest value for each key until a newer record replaces or deletes it.\n- Offsets never change, and the order of the remaining records never changes.\n- A full scan within `delete.retention.ms` can rebuild state when each key stays in one partition.\n\nIt does not guarantee:\n\n- Deduplication at write time: readers can see several values of one key, for example in the active segment.\n- A fixed time for compaction: it depends on the dirty ratio, the lag settings and free cleaner threads.\n- All intermediate values: a slow consumer can miss updates."
+        },
+        {
+          "id": "k3.3.q.missed-tombstone",
+          "q": "What goes wrong if a service rebuilds its cache from a compacted topic, but it stops for 2 days, and `delete.retention.ms` is 1 day?",
+          "a": "Suppose the service caches a value before it stops. A producer then writes a tombstone, and the first cleaner pass removes the old value and sets the delete horizon. A later pass can remove the tombstone while the service is down. If the service resumes from its saved offset, it can keep a stale value. After a long gap, clear the cache and rebuild from the start. Allow enough `delete.retention.ms` for both a pause and the time to catch up."
+        },
+        {
+          "id": "k3.3.q.null-key",
+          "q": "What goes wrong if a producer sends records without a key to a compacted topic?",
+          "a": "The broker rejects each such record with the error `INVALID_RECORD`, and the message says that a compacted topic cannot accept a message without a key. The producer does not retry this error, so the send fails, and the application must handle the exception. The broker also counts these records in a metric (`NoKeyCompactedTopicRecordsPerSec`). The fix is to give each record the key of the entity that it describes."
+        },
+        {
+          "id": "k3.3.q.compaction-not-running",
+          "q": "A compacted topic keeps growing, and old values of a key do not go away. List the possible causes.",
+          "a": "- **The active segment:** the cleaner never compacts it. With `segment.ms` of 7 days and `segment.bytes` of 1 GiB, a slow topic keeps old values there for a long time.\n- **The dirty ratio:** the ratio does not exceed `min.cleanable.dirty.ratio` (default 0.5), and the partition has not exceeded its maximum lag.\n- **`min.compaction.lag.ms`:** young segments stay out of each pass.\n- **An open or hanging transaction:** the cleaner stops at the last stable offset.\n- **A failed cleaner:** after an error, the broker marks the partition uncleanable. Watch `uncleanable-partitions-count` and `max-compaction-delay-secs`.\n- **Too few threads:** one thread (the default) serves all compacted partitions of the broker."
+        },
+        {
+          "id": "k3.3.q.tiered-tradeoffs",
+          "q": "Your team wants 90 days of retention on a busy event topic. What does tiered storage change, and what are its limits?",
+          "a": "Set a local retention target of one day and a total of 90 days. Brokers copy closed segments to remote storage, so the two tiers can overlap. Broker disks can hold less data, and a replacement broker can fetch less from its peers. Consumers keep the same API, but remote reads can add latency and request fees.\n\nInstall a production `RemoteStorageManager` plugin. Kafka 4.4 accepts only `cleanup.policy=delete` or an empty policy for tiered storage. Disable tiered storage on all topics before you disable it on the cluster."
+        }
+      ],
+      "explainers": [
+        {
+          "id": "k3.3.exp.log-compaction-pass",
+          "title": "Log compaction step by step: the cleaner and a tombstone",
+          "path": "explainers/log-compaction-pass.html",
+          "about": "A step-by-step diagram of one compacted partition through three cleaning passes. It shows the clean, dirty and active segments, the cleaner checkpoint, the dirty ratio and the offset map. It also shows the records that each pass removes, and a tombstone from its delete horizon to its removal. The last step shows how a slow consumer misses a delete. It does not show tiered storage, transaction markers or the size limit of the offset map.",
+          "covers": [
+            "The log cleaner",
+            "Tombstones and delete retention",
+            "Compaction guarantees",
+            "Segment roll and the active segment"
+          ]
+        }
+      ],
+      "practice": [
+        {
+          "id": "k3.3.pr.compact-topic",
+          "task": "Open the Kafka 4.4.0 container from K1.0 with `docker exec -it k10 bash`. Use fresh topics for these exercises. Run these commands in the same Bash session. The last write after the pause starts a new segment.\n\n```bash\ncd /opt/kafka/bin\n./kafka-topics.sh --bootstrap-server localhost:9092 --create --topic k33-users --partitions 1 --replication-factor 1 --config cleanup.policy=compact --config segment.ms=10000 --config min.cleanable.dirty.ratio=0.01 --config delete.retention.ms=60000\nwrite_users() { ./kafka-console-producer.sh --bootstrap-server localhost:9092 --topic k33-users --sync --reader-property parse.key=true --reader-property key.separator=: --reader-property null.marker=NULL; }\nread_users() { ./kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic k33-users --partition 0 --offset earliest --formatter-property print.key=true --formatter-property print.offset=true --timeout-ms 10000; }\nprintf '%s\\n' u1:a u2:b u1:c u3:d u2:NULL | write_users\nsleep 15\nprintf '%s\\n' u9:z | write_users\nsleep 30\ngrep '^k33-users 0 ' /tmp/kraft-combined-logs/cleaner-offset-checkpoint\nread_users\n```",
+          "check": "Look for `k33-users 0 5` in the checkpoint file. If the line is missing or the offset is lower, wait and repeat the last two commands. Expect `u1 c` at offset 2, `u3 d` at 3, `u2 null` at 4 and `u9 z` at 5. Offsets 0 and 1 disappear. The consumer can report a timeout after 10 seconds without data."
+        },
+        {
+          "id": "k3.3.pr.tombstone-gone",
+          "task": "Continue in the same shell after the checkpoint reaches 5. Wait past the delete horizon, then read again before you write more records. Trigger another pass and compare the output.\n\n```bash\nsleep 70\nread_users\nprintf '%s\\n' u4:e u5:f | write_users\nsleep 15\nprintf '%s\\n' u6:g | write_users\nsleep 30\ngrep '^k33-users 0 ' /tmp/kraft-combined-logs/cleaner-offset-checkpoint\nls /tmp/kraft-combined-logs/k33-users-0\nread_users\n```",
+          "check": "The first read still shows the tombstone at offset 4. Its deadline alone did not trigger a pass. Wait for `k33-users 0 8` and repeat the last three commands if necessary. The active `.log` file now starts at offset 8. The final read shows neither `u2` nor offset 4."
+        },
+        {
+          "id": "k3.3.pr.retention-delete",
+          "task": "In the same container, create a local topic with 1 minute of retention and 10-second segments. Send two groups of records, then stop writing. Compare the offsets before and after the broker checks retention.\n\n```bash\n./kafka-topics.sh --bootstrap-server localhost:9092 --create --topic k33-events --partitions 1 --replication-factor 1 --config retention.ms=60000 --config segment.ms=10000\nprintf '%s\\n' a b c | ./kafka-console-producer.sh --bootstrap-server localhost:9092 --topic k33-events --sync\nsleep 15\nprintf '%s\\n' d e f | ./kafka-console-producer.sh --bootstrap-server localhost:9092 --topic k33-events --sync\n./kafka-get-offsets.sh --bootstrap-server localhost:9092 --topic k33-events --time earliest\nsleep 420\n./kafka-get-offsets.sh --bootstrap-server localhost:9092 --topic k33-events --time earliest\n./kafka-get-offsets.sh --bootstrap-server localhost:9092 --topic k33-events --time latest\nls /tmp/kraft-combined-logs/k33-events-0\n```",
+          "check": "Expect `k33-events:0:0` first. After both segments expire and the broker checks them, both commands show `k33-events:0:6`. The broker opens `00000000000000000006.log` before it removes both old segments, including the former active segment. If the offsets still differ, wait for another check and repeat the last three commands."
+        },
+        {
+          "id": "k3.3.pr.disk-sizing",
+          "task": "A topic stores 20 MB/s before replication. It has 50 partitions, replication factor 3, `segment.bytes` of 1 GiB and 3 days of retention. Estimate the disk for the whole cluster without tiered storage. Then estimate it with immediate remote uploads and `local.retention.ms` of 6 hours. Use 1 TB = 1,000,000 MB.",
+          "check": "Three days at 20 MB/s give 5.184 TB before replication, or 15.552 TB for three replicas. With tiered storage, 6 hours give 0.432 TB per copy, or 1.296 TB locally. The remote store holds about 5.18 TB because the tiers overlap. In both cases, budget another 150 GiB locally for segment boundaries (150 replicas times 1 GiB). Allow extra space for uploads, deletion delays, indexes and growth."
+        }
+      ]
+    }
+  ]
+}

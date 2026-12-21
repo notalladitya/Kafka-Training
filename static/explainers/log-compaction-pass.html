@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Log compaction step by step</title>
+<link rel="icon" href="../favicon.svg">
+<script>
+  // Follow the theme that the reader chose on the course site, if any.
+  try { var t = localStorage.getItem("theme"); if (t === "dark" || t === "light") document.documentElement.setAttribute("data-theme", t); } catch (e) {}
+</script>
+<style>
+  :root { --bg:#ffffff; --fg:#1c1e21; --muted:#525860; --card:#f5f6f7; --border:#dadde1; --accent:#1d6b85; --accent-fg:#ffffff; --link:#1d6b85; --focus:#1d6b85; --btn2:#ebedf0; --btn2fg:#1c1e21; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg:#1b1b1d; --fg:#e3e3e3; --muted:#b4b8be; --card:#242526; --border:#444950; --accent:#5cc0dc; --accent-fg:#1b1b1d; --link:#5cc0dc; --focus:#5cc0dc; --btn2:#303846; --btn2fg:#e3e3e3; }
+  }
+  :root[data-theme="dark"] { --bg:#1b1b1d; --fg:#e3e3e3; --muted:#b4b8be; --card:#242526; --border:#444950; --accent:#5cc0dc; --accent-fg:#1b1b1d; --link:#5cc0dc; --focus:#5cc0dc; --btn2:#303846; --btn2fg:#e3e3e3; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width:960px; margin:0 auto; padding:16px; overflow-wrap:break-word; }
+  #caption code, li code, p code { overflow-wrap:anywhere; }
+  .back-link { display:inline-block; font-size:0.875rem; margin:4px 0 8px; }
+  h1 { font-size:1.5rem; margin:0.2em 0 0.4em; }
+  h2 { font-size:1.15rem; margin:1.4em 0 0.4em; }
+  p, li { max-width:72ch; }
+  .muted { color:var(--muted); font-size:0.9rem; }
+  svg { box-sizing:border-box; width:100%; height:auto; display:block; border:1px solid var(--border); border-radius:8px; }
+  .controls { display:flex; gap:8px; align-items:center; margin:12px 0 4px; flex-wrap:wrap; }
+  button { border:0; border-radius:6px; padding:8px 18px; font:600 1rem system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; cursor:pointer; }
+  #next { background:var(--accent); color:var(--accent-fg); }
+  #back { background:var(--btn2); color:var(--btn2fg); }
+  button:disabled { opacity:0.45; cursor:default; }
+  .keys { margin-left:auto; }
+  :focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+  #count { color:var(--accent); font-weight:600; }
+  #caption { background:var(--card); border:1px solid var(--border); border-left:3px solid var(--accent); border-radius:6px; padding:12px 14px; min-height:7em; }
+  table { border-collapse:collapse; margin:8px 0; font-size:0.95rem; display:block; overflow-x:auto; max-width:100%; }
+  th, td { border:1px solid var(--border); padding:4px 10px; text-align:left; }
+  th { background:var(--card); }
+  @media (max-width:640px) {
+    table { font-size:0.9rem; }
+    tbody, td { display:block; }
+    tr { display:grid; padding:8px 0; border-bottom:1px solid var(--border); }
+    tr:first-child { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+    td { padding:2px 0; border:0; }
+    td:first-child { font-weight:600; }
+    td:last-child::before { content:"Default in Kafka 4.4: "; color:var(--muted); }
+    td code { overflow-wrap:anywhere; }
+  }
+  code { font-family: ui-monospace, Consolas, monospace; font-size:0.92em; }
+  a { color:var(--link); }
+  /* SVG: the SVG keeps its white background in both themes. */
+  .t { font:14px system-ui, sans-serif; fill:#1c1e21; }
+  .t.small { font-size:12px; fill:#4a4f57; }
+  .t.bold { font-weight:700; }
+  .t.on { fill:#1d6b85; font-weight:700; }
+  .t.bad { fill:#b3261e; font-weight:700; }
+</style>
+</head>
+<body>
+<main>
+  <a class="back-link" href="../k3-3">Back to the course</a>
+  <h1>Log compaction step by step: the cleaner and a tombstone</h1>
+  <p class="muted">Sources: the Apache Kafka 4.4 docs, <a href="https://kafka.apache.org/44/design/design/#log-compaction">Design: Log Compaction</a> and <a href="https://kafka.apache.org/44/configuration/topic-configs/">Topic Configs</a>, <a href="https://cwiki.apache.org/confluence/spaces/KAFKA/pages/127406006/KIP-534+Retain+tombstones+and+transaction+markers+for+approximately+delete.retention.ms+milliseconds">KIP-534</a>, and the Kafka 4.4.0 source: <a href="https://github.com/apache/kafka/blob/4.4.0/storage/src/main/java/org/apache/kafka/storage/internals/log/LogCleanerManager.java"><code>LogCleanerManager.java</code></a> and <a href="https://github.com/apache/kafka/blob/4.4.0/storage/src/main/java/org/apache/kafka/storage/internals/log/Cleaner.java"><code>Cleaner.java</code></a>. Checked on 2026-12-22.</p>
+
+  <p>Follow one partition with <code>cleanup.policy=compact</code>. It uses the defaults of <code>min.cleanable.dirty.ratio=0.5</code> and one day for <code>delete.retention.ms</code>. Each box shows an offset above a key and value. A <b>null</b> value marks a delete for that key (a <b>tombstone</b>).</p>
+  <p>Assume equal space per record so we can use record counts to estimate the byte ratio. Select <b>Next</b> to follow the cleaner. A dashed box marks a record that the pass removes.</p>
+
+  <svg id="diagram" viewBox="0 0 900 470" role="img" aria-labelledby="svgTitle">
+    <rect x="0" y="0" width="100%" height="100%" fill="#ffffff"/>
+    <title id="svgTitle">The records of one compacted partition, its segments, the cleaner offset map and the result of each cleaning pass</title>
+    <g id="dyn"></g>
+  </svg>
+
+  <div class="controls">
+    <button id="back" type="button">Back</button>
+    <button id="next" type="button">Next</button>
+    <span class="muted" id="count"></span>
+    <span class="muted keys">You can also use the left and right arrow keys.</span>
+  </div>
+  <div id="caption" aria-live="polite"></div>
+
+  <h2>The rules in the diagram</h2>
+  <ul>
+    <li>The cleaner excludes the active segment. It also stops at the last stable offset and at the first segment with records younger than <code>min.compaction.lag.ms</code>.</li>
+    <li>Divide eligible dirty bytes by the sum of clean bytes and eligible dirty bytes. A ratio above <code>min.cleanable.dirty.ratio</code> makes the partition eligible.</li>
+    <li>With eligible bytes, a partition can also qualify by exceeding <code>max.compaction.lag.ms</code>. This setting can shorten the time limit for a roll on the next append. The cleaner picks the eligible partition with the highest ratio.</li>
+    <li>The map holds the latest offset for each key in the dirty records that the cleaner processes. The cleaner also checks the clean section for older records with those keys.</li>
+    <li>The first pass that keeps a tombstone sets its batch deadline to the pass start time plus <code>delete.retention.ms</code>. A later pass can remove it at or after that deadline. A new record for the same key can replace it sooner.</li>
+  </ul>
+  <table>
+    <tr><th>Setting</th><th>Where</th><th>Default in Kafka 4.4</th></tr>
+    <tr><td><code>min.cleanable.dirty.ratio</code></td><td>topic (<code>log.cleaner.min.cleanable.ratio</code> on the broker)</td><td>0.5</td></tr>
+    <tr><td><code>min.compaction.lag.ms</code></td><td>topic</td><td>0</td></tr>
+    <tr><td><code>max.compaction.lag.ms</code></td><td>topic</td><td>Long.MAX_VALUE (no limit)</td></tr>
+    <tr><td><code>delete.retention.ms</code></td><td>topic</td><td>86400000 (1 day)</td></tr>
+    <tr><td><code>log.cleaner.threads</code></td><td>broker</td><td>1</td></tr>
+    <tr><td><code>log.cleaner.backoff.ms</code></td><td>broker</td><td>15000 (15 s)</td></tr>
+    <tr><td><code>log.cleaner.dedupe.buffer.size</code></td><td>broker, shared by all cleaner threads</td><td>134217728 (128 MiB)</td></tr>
+  </table>
+  <p class="muted">The diagram groups clean records together and omits transaction markers. A real pass can stop building the map when it runs out of space. The cleaner can keep an empty batch to preserve a producer’s sequence number.</p>
+</main>
+
+<script>
+(function () {
+  // Each record is "offset:key:value". A value "null" is a tombstone.
+  // drop: offsets that this pass removes. segs: [first offset, last offset, label, kind].
+  var steps = [
+    { recs:["0:A:1","1:B:1","2:A:2","3:C:1","4:B:2","5:A:3","6:C:null","7:D:1","8:B:3","9:A:4"],
+      segs:[[0,3,"segment 0 (dirty)","dirty"],[4,7,"segment 1 (dirty)","dirty"],[8,9,"active segment","active"]],
+      cp:0, ratio:"8 dirty of 8 = 100%", map:"", time:"Day 1, 10:00",
+      text:"<b>Start.</b> The partition has two closed segments and the active segment. The cleaner has never cleaned it, so its checkpoint (the first dirty offset) is 0. Key A has four values, B has three, and C has a value and then a tombstone." },
+    { recs:["0:A:1","1:B:1","2:A:2","3:C:1","4:B:2","5:A:3","6:C:null","7:D:1","8:B:3","9:A:4"],
+      segs:[[0,3,"segment 0 (dirty)","dirty"],[4,7,"segment 1 (dirty)","dirty"],[8,9,"active segment","active"]],
+      cp:0, ratio:"8 dirty of 8 = 100% (above 50%)", map:"", time:"Day 1, 10:00", hiActive:true,
+      text:"<b>Choose a partition.</b> A cleaner thread wakes up and computes the dirty ratio of each compacted partition. Here it is 100%, above <code>min.cleanable.dirty.ratio</code>, so the thread picks this partition. It stops before offset 8, where the active segment starts." },
+    { recs:["0:A:1","1:B:1","2:A:2","3:C:1","4:B:2","5:A:3","6:C:null","7:D:1","8:B:3","9:A:4"],
+      segs:[[0,3,"segment 0 (dirty)","dirty"],[4,7,"segment 1 (dirty)","dirty"],[8,9,"active segment","active"]],
+      cp:0, ratio:"8 dirty of 8 = 100%", map:"A \u2192 5,  B \u2192 4,  C \u2192 6,  D \u2192 7", time:"Day 1, 10:00",
+      text:"<b>Build the offset map.</b> The thread reads the dirty section, offsets 0 to 7, and keeps the last offset of each key. It does not read the active segment, so B=3 and A=4 are not in the map." },
+    { recs:["0:A:1","1:B:1","2:A:2","3:C:1","4:B:2","5:A:3","6:C:null","7:D:1","8:B:3","9:A:4"],
+      segs:[[0,3,"segment 0 (dirty)","dirty"],[4,7,"segment 1 (dirty)","dirty"],[8,9,"active segment","active"]],
+      drop:[0,1,2,3], cp:0, ratio:"8 dirty of 8 = 100%", map:"A \u2192 5,  B \u2192 4,  C \u2192 6,  D \u2192 7", time:"Day 1, 10:00", horizon:"Day 2, 10:00",
+      text:"<b>Recopy.</b> The thread copies from the start. It drops each record with an offset below the map entry for its key. Offsets 0 to 3 go. The tombstone at offset 6 stays. The thread writes its delete horizon: now plus 1 day." },
+    { recs:["4:B:2","5:A:3","6:C:null","7:D:1","8:B:3","9:A:4"],
+      segs:[[4,7,"clean section","clean"],[8,9,"active segment","active"]],
+      cp:8, ratio:"0 dirty of 4 = 0%", map:"", time:"Day 1, 10:00", horizon:"Day 2, 10:00",
+      text:"<b>Swap.</b> The cleaner replaces the old files, and the checkpoint moves to 8. Offsets keep their values, so the log has a gap. A read from offset 0 starts at offset 4. The active segment holds newer values of A and B than the clean section." },
+    { recs:["4:B:2","5:A:3","6:C:null","7:D:1","8:B:3","9:A:4","10:D:2","11:B:4","12:E:1","13:A:5"],
+      segs:[[4,7,"clean","clean"],[8,12,"segment 2 (dirty)","dirty"],[13,13,"active","active"]],
+      cp:8, ratio:"5 dirty of 9 = 56% (above 50%)", map:"", time:"Day 1, 12:00", horizon:"Day 2, 10:00",
+      text:"<b>New writes.</b> Producers write offsets 10 to 13. The append at offset 13 triggers a roll and starts a new active segment. Now 5 of 9 records outside the active segment are dirty." },
+    { recs:["4:B:2","5:A:3","6:C:null","7:D:1","8:B:3","9:A:4","10:D:2","11:B:4","12:E:1","13:A:5"],
+      segs:[[4,7,"clean","clean"],[8,12,"segment 2 (dirty)","dirty"],[13,13,"active","active"]],
+      drop:[4,5,7,8], cp:8, ratio:"5 dirty of 9 = 56%", map:"A \u2192 9,  B \u2192 11,  D \u2192 10,  E \u2192 12", time:"Day 1, 12:00", horizon:"Day 2, 10:00",
+      text:"<b>Second pass.</b> The map covers offsets 8 to 12. The cleaner drops B=2, A=3 and D=1 from the clean section. It also drops B=3 from the dirty section. The tombstone stays, because its horizon is still in the future." },
+    { recs:["6:C:null","9:A:4","10:D:2","11:B:4","12:E:1","13:A:5"],
+      segs:[[6,12,"clean section","clean"],[13,13,"active","active"]],
+      cp:13, ratio:"0 dirty of 5 = 0%", map:"", time:"Day 1, 12:00", horizon:"Day 2, 10:00",
+      text:"<b>After the second pass.</b> Each key has one record in the clean section. A consumer that reaches offset 6 now sees the tombstone for C and can remove C from its cache." },
+    { recs:["6:C:null","9:A:4","10:D:2","11:B:4","12:E:1","13:A:5","14:F:1","15:A:6","16:G:1","17:B:5","18:H:1","19:F:2"],
+      segs:[[6,12,"clean","clean"],[13,18,"segment 3 (dirty)","dirty"],[19,19,"active","active"]],
+      cp:13, ratio:"6 dirty of 11 = 55% (above 50%)", map:"", time:"Day 2, 14:00", horizon:"Day 2, 10:00 (passed)",
+      text:"<b>A day later.</b> More records arrive, and another segment rolls. The delete horizon of the tombstone is now in the past. No pass ran at the horizon time: the tombstone waits for the next pass." },
+    { recs:["6:C:null","9:A:4","10:D:2","11:B:4","12:E:1","13:A:5","14:F:1","15:A:6","16:G:1","17:B:5","18:H:1","19:F:2"],
+      segs:[[6,12,"clean","clean"],[13,18,"segment 3 (dirty)","dirty"],[19,19,"active","active"]],
+      drop:[6,9,11,13], cp:13, ratio:"6 dirty of 11 = 55%", map:"A \u2192 15,  B \u2192 17,  F \u2192 14,  G \u2192 16,  H \u2192 18", time:"Day 2, 14:00", horizon:"Day 2, 10:00 (passed)",
+      text:"<b>Third pass.</b> The thread drops the old values of A and B. It also drops the tombstone, because the time is after its horizon. Key C is now gone from the log." },
+    { recs:["10:D:2","12:E:1","14:F:1","15:A:6","16:G:1","17:B:5","18:H:1","19:F:2"],
+      segs:[[10,18,"clean section","clean"],[19,19,"active","active"]],
+      cp:19, ratio:"0 dirty of 7 = 0%", map:"", time:"Day 2, 14:00", horizon:"",
+      text:"<b>The risk.</b> Suppose a consumer read C=1 and stopped before offset 6. If it resumes now, it misses the tombstone and keeps a stale value for C. Consumers that rebuild state must reach the end of the log within <code>delete.retention.ms</code>." }
+  ];
+
+  var NS = "http://www.w3.org/2000/svg";
+  var dyn = document.getElementById("dyn");
+  var diagram = document.getElementById("diagram");
+  var narrow = window.matchMedia("(max-width: 780px)");
+
+  function el(name, attrs, text) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (text !== undefined) e.textContent = text;
+    dyn.appendChild(e);
+    return e;
+  }
+
+  function draw(s) {
+    while (dyn.firstChild) dyn.removeChild(dyn.firstChild);
+    var mobile = narrow.matches;
+    var BW = mobile ? 46 : 62, BH = mobile ? 46 : 58;
+    var right = mobile ? 358 : 880;
+    diagram.setAttribute("viewBox", mobile ? "0 0 370 422" : "0 0 900 470");
+    el("text", { x: 12, y: 24, "class": "t bold" }, mobile ? "Partition log" : "Partition log (oldest on the left)");
+    el("text", { x: right, y: 24, "text-anchor": "end", "class": "t" }, s.time);
+
+    // On small screens each segment starts a new row.
+    var i = 0;
+    for (var j = 0; j < s.segs.length; j++) {
+      var g = s.segs[j], BY = mobile ? 54 + 83 * j : 70;
+      var col = g[3] === "clean" ? "#1d6b85" : (g[3] === "dirty" ? "#b26a00" : "#4a4f57");
+      var thick = g[3] === "active" && s.hiActive ? 4 : 2;
+      var x1 = mobile ? 12 : 40 + i * 68;
+      var x = x1;
+      while (i < s.recs.length) {
+        var p = s.recs[i++].split(":"), off = +p[0], key = p[1], val = p[2];
+        if (off === s.cp) {
+          var cpx = x - 3;
+          el("line", { x1: cpx, y1: BY - 3, x2: cpx, y2: BY + BH + 4, stroke: "#1d6b85", "stroke-width": 3, "stroke-dasharray": "6 4" });
+          el("text", { x: mobile ? right : x, y: BY - 8, "text-anchor": mobile ? "end" : "start", "class": "t on" }, "checkpoint " + s.cp);
+        }
+        var tomb = val === "null";
+        var dropped = s.drop && s.drop.indexOf(off) >= 0;
+        var fill = tomb ? "#f9dedc" : "#cfe3ea", stroke = tomb ? "#b3261e" : "#1d6b85";
+        el("rect", { x: x, y: BY, width: BW, height: BH, rx: 4, fill: dropped ? "#f2f3f5" : fill, stroke: dropped ? "#9aa0a6" : stroke, "stroke-width": 2, "stroke-dasharray": dropped ? "5 4" : "" });
+        el("text", { x: x + BW / 2, y: BY + BH / 2 - 6, "text-anchor": "middle", "class": "t small" }, String(off));
+        el("text", { x: x + BW / 2, y: BY + BH - 10, "text-anchor": "middle", "class": tomb ? "t bad" : "t bold" }, key + "=" + val);
+        if (dropped) el("line", { x1: x + 6, y1: BY + BH - 6, x2: x + BW - 6, y2: BY + 6, stroke: "#b3261e", "stroke-width": 2 });
+        if (off === g[1]) break;
+        x += BW + (mobile ? 4 : 6);
+      }
+      var x2 = x + BW;
+      el("path", { d: "M" + x1 + " " + (BY + BH + 4) + " v5 H" + x2 + " v-5", fill: "none", stroke: col, "stroke-width": thick });
+      el("text", { x: mobile ? x1 : (x1 + x2) / 2, y: mobile ? BY - 8 : BY + BH + 30, "text-anchor": mobile ? "start" : "middle", "class": mobile ? "t bold" : "t small" }, g[2]);
+    }
+
+    var divider = mobile ? 282 : 200;
+    el("line", { x1: 12, y1: divider, x2: right, y2: divider, stroke: "#dadde1" });
+    function detail(row, label, value, style) {
+      var y = divider + 28 + row * (mobile ? 32 : 36);
+      el("text", { x: 12, y: y, "class": "t bold" }, label);
+      el("text", { x: mobile ? 115 : 150, y: y, "class": style || "t" }, value);
+    }
+    detail(0, "Dirty ratio", s.ratio);
+    var map = mobile ? s.map.replace(/ → /g, "→") : s.map;
+    detail(1, "Offset map", map || "empty", map ? "t on" : "t");
+    var present = s.recs.join(" ").indexOf("C:null") >= 0;
+    detail(2, "C deadline", s.horizon || (present ? "no delete horizon yet" : "removed"));
+    detail(3, "Removed", s.drop ? "offsets " + s.drop.join(", ") : "nothing in this step", s.drop ? "t bad" : "t");
+    if (mobile) return;
+    // Legend
+    el("rect", { x: 20, y: 400, width: 22, height: 18, rx: 3, fill: "#cfe3ea", stroke: "#1d6b85", "stroke-width": 2 });
+    el("text", { x: 50, y: 414, "class": "t small" }, "record with a value");
+    el("rect", { x: 200, y: 400, width: 22, height: 18, rx: 3, fill: "#f9dedc", stroke: "#b3261e", "stroke-width": 2 });
+    el("text", { x: 230, y: 414, "class": "t small" }, "tombstone (null value)");
+    el("rect", { x: 400, y: 400, width: 22, height: 18, rx: 3, fill: "#f2f3f5", stroke: "#9aa0a6", "stroke-width": 2, "stroke-dasharray": "5 4" });
+    el("text", { x: 430, y: 414, "class": "t small" }, "removed in this pass");
+    el("path", { d: "M600 402 v8 H640 v-8", fill: "none", stroke: "#1d6b85", "stroke-width": 2 });
+    el("text", { x: 648, y: 414, "class": "t small" }, "clean");
+    el("path", { d: "M700 402 v8 H740 v-8", fill: "none", stroke: "#b26a00", "stroke-width": 2 });
+    el("text", { x: 748, y: 414, "class": "t small" }, "dirty");
+    el("path", { d: "M790 402 v8 H830 v-8", fill: "none", stroke: "#4a4f57", "stroke-width": 2 });
+    el("text", { x: 838, y: 414, "class": "t small" }, "active");
+  }
+
+  var i = 0;
+  var back = document.getElementById("back"), next = document.getElementById("next");
+  var cap = document.getElementById("caption"), count = document.getElementById("count");
+  function show() {
+    draw(steps[i]);
+    cap.innerHTML = steps[i].text;
+    count.textContent = "Step " + (i + 1) + " of " + steps.length;
+    back.disabled = i === 0;
+    next.disabled = i === steps.length - 1;
+  }
+  back.addEventListener("click", function () { if (i > 0) { i--; show(); } });
+  next.addEventListener("click", function () { if (i < steps.length - 1) { i++; show(); } });
+  document.addEventListener("keydown", function (e) {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.target.closest && e.target.closest("input, textarea, select, [contenteditable]")) return;
+    if (e.key === "ArrowRight") { e.preventDefault(); next.click(); }
+    if (e.key === "ArrowLeft") { e.preventDefault(); back.click(); }
+  });
+  narrow.addEventListener("change", show);
+  show();
+})();
+</script>
+</body>
+</html>
