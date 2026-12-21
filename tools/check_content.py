@@ -288,7 +288,7 @@ class Checker:
                         else:
                             self.report(ident, field, f"{url} -> {result}", url in self.excluded_urls)
         if args.update_lock and not self.errors:
-            args.lock.write_text("".join(f"{i}\n" for i in sorted(self.ids)), encoding="utf-8")
+            args.lock.write_text("".join(f"{i}\n" for i in sorted(self.ids)), encoding="utf-8", newline="\n")
 
 
 def main():

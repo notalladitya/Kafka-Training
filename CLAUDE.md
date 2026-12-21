@@ -67,9 +67,10 @@ A later phase adds `content/phase-N.json`, one line in `content/phases.js`, one 
 
 ## Agents and models (user override of GUIDE section 8)
 The user changed the roles on 2026-12-21. This override wins over GUIDE section 8.
-- **Opus (Claude Opus) does all the work first**, including the content curation: find, open and read the sources, and write the topic content (links, subtopics, blogs, concerns, questions, practice, explainers). Opus also does the site code, the checker, the deploy workflow, the merge, the reviews, the done check and git.
-- **Astra (GPT-6.3 Astra, through Codex) is only a link reviewer**, after Opus is done. Astra opens each link, checks that its fields are correct, and may suggest improvements and more links. An Opus agent verifies each suggestion before it goes into the content.
-- Never give content writing, site code, code reviews or git work to Astra.
+- **Opus (Claude Opus) does all the work first**, including the content curation: find, open and read the sources, and write the topic content (links, subtopics, blogs, concerns, questions, practice, explainers). Opus also does the site code, the checker, the deploy workflow, the merge, the done check and git.
+- **Final review by both Astra (GPT-6.3 Astra, through Codex) and Opus**, after the Opus curation. First Astra reviews the content and the links of each topic, then an Opus reviewer checks the topic again, including each Astra change. Both reviewers may add, edit and remove content and links before the phase is committed. After a commit, the ID rules apply: a dead or weak link moves to `notRecommended`.
+- Never give site code or git work to Astra.
+- Unattended mode (user request, 2026-12-21): go on phase by phase until Phase 6 is done. Commit each phase locally after the done check (no push). Manage the plan usage: when all Claude accounts are low, stop and let the usage guard resume the work.
 
 ## Where the concerns live
 GUIDE section 4 lists 8 concerns. Each one is a subtopic of one topic: Durability in K1.2. Plan for the later phases: Ordering and delivery in K2.2, Consumer correctness in K2.4, Schema and data in K3.2, Scaling in K5.2, Security in K5.3, Performance in K5.4, Operations in K5.5.
