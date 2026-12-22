@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moving a replica and tracing a hot partition</title>
+<link rel="icon" href="../favicon.svg">
+<script>
+  // Follow the theme that the reader chose on the course site, if any.
+  try { var t = localStorage.getItem("theme"); if (t === "dark" || t === "light") document.documentElement.setAttribute("data-theme", t); } catch (e) {}
+</script>
+<style>
+  :root { --bg:#ffffff; --fg:#1c1e21; --muted:#525860; --card:#f5f6f7; --border:#dadde1; --accent:#1d6b85; --accent-fg:#ffffff; --link:#1d6b85; --focus:#1d6b85; --btn2:#ebedf0; --btn2fg:#1c1e21; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg:#1b1b1d; --fg:#e3e3e3; --muted:#b4b8be; --card:#242526; --border:#444950; --accent:#5cc0dc; --accent-fg:#1b1b1d; --link:#5cc0dc; --focus:#5cc0dc; --btn2:#303846; --btn2fg:#e3e3e3; }
+  }
+  :root[data-theme="dark"] { --bg:#1b1b1d; --fg:#e3e3e3; --muted:#b4b8be; --card:#242526; --border:#444950; --accent:#5cc0dc; --accent-fg:#1b1b1d; --link:#5cc0dc; --focus:#5cc0dc; --btn2:#303846; --btn2fg:#e3e3e3; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width:960px; margin:0 auto; padding:16px; overflow-wrap:break-word; }
+  #caption code, li code, p code { overflow-wrap:anywhere; }
+  .back-link { display:inline-block; font-size:0.875rem; margin:4px 0 8px; }
+  h1 { font-size:1.5rem; margin:0.2em 0 0.4em; }
+  h2 { font-size:1.15rem; margin:1.4em 0 0.4em; }
+  p, li { max-width:72ch; }
+  .muted { color:var(--muted); font-size:0.9rem; }
+  svg { box-sizing:border-box; width:100%; height:auto; display:block; border:1px solid var(--border); border-radius:8px; }
+  .controls { display:flex; gap:8px; align-items:center; margin:12px 0 4px; flex-wrap:wrap; }
+  button { border:0; border-radius:6px; padding:8px 18px; font:600 1rem system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; cursor:pointer; }
+  #next { background:var(--accent); color:var(--accent-fg); }
+  #back { background:var(--btn2); color:var(--btn2fg); }
+  button:disabled { opacity:0.45; cursor:default; }
+  #count { color:var(--accent); font-weight:600; }
+  .keys { margin-left:auto; }
+  :focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+  #caption { background:var(--card); border:1px solid var(--border); border-left:3px solid var(--accent); border-radius:6px; padding:12px 14px; min-height:6.5em; }
+  table { border-collapse:collapse; margin:8px 0; font-size:0.95rem; display:block; overflow-x:auto; max-width:100%; }
+  th, td { border:1px solid var(--border); padding:4px 10px; text-align:left; }
+  th { background:var(--card); }
+  @media (max-width:480px) { table { font-size:0.85rem; } th, td { padding:4px 6px; } td code { word-break:break-all; } }
+  code { font-family: ui-monospace, Consolas, monospace; font-size:0.92em; }
+  a { color:var(--link); }
+  @media (prefers-reduced-motion: reduce) { * { transition:none !important; animation:none !important; } }
+  /* SVG: the SVG keeps its white background in both themes. */
+  .t { font:14px system-ui, sans-serif; fill:#1c1e21; }
+  .t.small { font-size:12px; fill:#4a4f57; }
+  .t.bold { font-weight:700; }
+  .t.on { fill:#1d6b85; font-weight:700; }
+  .t.bad { fill:#b3261e; font-weight:700; }
+</style>
+</head>
+<body>
+<main>
+  <a class="back-link" href="../k5-2">Back to the course</a>
+  <h1>Moving a replica and tracing a hot partition</h1>
+
+  <p>You add broker 4 to a cluster with three brokers. Kafka leaves the existing replicas in place. Steps 1 to 7 move one replica of <code>orders-0</code> from broker 1 to broker 4. The ISR is the set of in-sync replicas.</p>
+  <p>Use <b>Next</b> to follow the move. Steps 8 and 9 show how a hot partition affects its new leader.</p>
+
+  <svg id="diagram" viewBox="0 0 900 520" role="img" aria-labelledby="svgTitle">
+    <title id="svgTitle">Four brokers. The replicas of one partition move from broker 1 to broker 4, with throttles, ISR changes and a new leader. The last steps show the load of a hot partition.</title>
+    <rect x="0" y="0" width="900" height="520" fill="#ffffff"/>
+    <g id="dyn"></g>
+  </svg>
+
+  <div class="controls">
+    <button id="back" type="button">Back</button>
+    <button id="next" type="button">Next</button>
+    <span class="muted" id="count"></span>
+    <span class="muted keys">You can also use the left and right arrow keys.</span>
+  </div>
+  <div id="caption" aria-live="polite"></div>
+
+  <h2>The rules in the diagram</h2>
+  <ul>
+    <li>During a move, the replica list is the target list plus the removing replicas. For <code>[1,2,3]</code> to <code>[4,2,3]</code>, the list is <code>[4,2,3,1]</code>, with adding <code>[4]</code> and removing <code>[1]</code>.</li>
+    <li>The proposed ISR must include every new replica. The controller drops the outgoing replica from the assignment and the ISR in the same update.</li>
+    <li>The default <code>ONLINE</code> election keeps an eligible leader. Otherwise, it checks the remaining replicas in assignment order. A separate preferred election can later restore leadership to the first replica if it qualifies.</li>
+    <li><code>--throttle</code> sets <code>leader.replication.throttled.rate</code> and <code>follower.replication.throttled.rate</code> on the brokers. The tool marks the old replicas for the leader throttle and the new replicas for the follower throttle.</li>
+    <li>The copy can stall if writes keep using all the available bandwidth. Watch the replica fetcher lag metric, and raise the throttle with <code>--additional --execute</code>.</li>
+    <li><code>--verify</code> removes the throttles after the move completes. This can clear broker settings across the cluster. Use <code>--preserve-throttles</code> to keep them.</li>
+  </ul>
+  <table>
+    <tr><th>Setting or option</th><th>Where</th><th>Default in Kafka 4.4</th></tr>
+    <tr><td><code>leader.replication.throttled.rate</code></td><td>broker (dynamic only)</td><td>9223372036854775807 bytes/s (no limit)</td></tr>
+    <tr><td><code>follower.replication.throttled.rate</code></td><td>broker (dynamic only)</td><td>9223372036854775807 bytes/s (no limit)</td></tr>
+    <tr><td><code>leader.replication.throttled.replicas</code>, <code>follower.replication.throttled.replicas</code></td><td>topic</td><td>empty</td></tr>
+    <tr><td><code>replica.alter.log.dirs.io.max.bytes.per.second</code></td><td>broker (dynamic only)</td><td>no limit</td></tr>
+    <tr><td><code>auto.leader.rebalance.enable</code></td><td>server</td><td><code>true</code> (check every 300 s)</td></tr>
+  </table>
+  <p class="muted">The reassignment keeps the replication factor at 3. It assumes healthy brokers, local storage and no other moves.</p>
+  <h2>Sources</h2>
+  <ul>
+    <li>Apache Kafka 4.4 documentation on <a href="https://kafka.apache.org/44/operations/basic-kafka-operations/#expanding-your-cluster">cluster expansion</a> and <a href="https://kafka.apache.org/44/operations/basic-kafka-operations/#limiting-bandwidth-usage-during-data-migration">replication throttles</a>.</li>
+    <li>Kafka 4.4.0 checks <a href="https://github.com/apache/kafka/blob/4.4.0/core/src/main/scala/kafka/cluster/Partition.scala#L897-L911">whether a follower can join the ISR</a> and <a href="https://github.com/apache/kafka/blob/4.4.0/metadata/src/main/java/org/apache/kafka/controller/ReplicationControlManager.java#L1130-L1149">which election to use</a>.</li>
+    <li>The controller checks <a href="https://github.com/apache/kafka/blob/4.4.0/metadata/src/main/java/org/apache/kafka/controller/PartitionReassignmentReplicas.java">the proposed ISR</a> and <a href="https://github.com/apache/kafka/blob/4.4.0/metadata/src/main/java/org/apache/kafka/controller/PartitionChangeBuilder.java">chooses the leader</a> in the same update.</li>
+  </ul>
+</main>
+
+<script>
+(function () {
+  // Each step: the replicas on each broker (fill = copy progress 0..1), the leader, the ISR, throttle marks and notes.
+  // mode "move": one partition on four brokers. mode "hot": load bars of four partitions.
+  var steps = [
+    { mode:"move", reps:{1:1,2:1,3:1}, leader:1, isr:[1,2,3], list:"[1, 2, 3]", adding:"", removing:"", thr:{},
+      cmd:"", note:"Broker 4 is new and holds no data.",
+      text:"<b>Start.</b> <code>orders-0</code> has replication factor 3, with replicas on brokers 1, 2 and 3. Broker 1 is the leader. You start broker 4, and it joins the cluster. Kafka can put new partitions there, but existing replicas stay in place." },
+    { mode:"move", reps:{1:1,2:1,3:1}, leader:1, isr:[1,2,3], list:"[1, 2, 3]", adding:"", removing:"", thr:{},
+      cmd:"kafka-reassign-partitions.sh --generate (or write the JSON yourself)", note:"Target for orders-0: [4, 2, 3]. Save the current assignment for a rollback.",
+      text:"<b>Plan.</b> You choose the new replica list <code>[4, 2, 3]</code>. <code>--generate</code> can propose a plan for whole topics, or you write the JSON by hand. The tool does not measure load, so you choose which partitions to move. Save the current assignment in case you need to reverse the move." },
+    { mode:"move", reps:{1:1,2:1,3:1,4:0}, leader:1, isr:[1,2,3], list:"[4, 2, 3, 1]", adding:"[4]", removing:"[1]", thr:{1:"L",2:"L",3:"L",4:"F"},
+      cmd:"--execute --throttle 50000000", note:"Throttle: 50 MB/s. Clients still use leader 1.",
+      text:"<b>Execute.</b> Run <code>kafka-reassign-partitions.sh</code> with the plan and <code>--execute --throttle 50000000</code>. The controller records the replica list <code>[4, 2, 3, 1]</code>, with adding <code>[4]</code> and removing <code>[1]</code>. This sets both rates to 50 MB/s per broker. It marks the old replicas (L) for the leader throttle and broker 4 (F) for the follower throttle." },
+    { mode:"move", reps:{1:1,2:1,3:1,4:0.45}, leader:1, isr:[1,2,3], list:"[4, 2, 3, 1]", adding:"[4]", removing:"[1]", thr:{1:"L",2:"L",3:"L",4:"F"},
+      cmd:"--verify  (reassignment of orders-0 is still in progress)", note:"The copy shares a broker quota of 50 MB/s.",
+      text:"<b>Copy.</b> Broker 4 fetches the whole log from leader 1, like any follower. The throttle limits average copy traffic on each broker. If new writes keep using all that capacity, broker 4 cannot catch up." },
+    { mode:"move", reps:{1:1,2:1,3:1,4:1}, leader:1, isr:[1,2,3], proposed:true, list:"[4, 2, 3, 1]", adding:"[4]", removing:"[1]", thr:{1:"L",2:"L",3:"L",4:"F"},
+      cmd:"", note:"The leader proposes ISR [1, 2, 3, 4].",
+      text:"<b>Propose an ISR change.</b> Broker 4 reaches both the high watermark and the start offset of the current leader epoch. Broker 1 asks the controller to add broker 4 to the ISR. The diagram still shows the current ISR. The controller can finish the move in the same update." },
+    { mode:"move", reps:{2:1,3:1,4:1}, leader:4, isr:[2,3,4], list:"[4, 2, 3]", adding:"", removing:"", thr:{1:"L",2:"L",3:"L",4:"F"}, gone:1,
+      cmd:"", note:"Broker 1 leaves the assignment. Broker 4 leads.",
+      text:"<b>Complete.</b> The proposed ISR includes broker 4. The controller removes broker 1 from the replica list and the ISR. The default <code>ONLINE</code> election cannot keep broker 1 as leader. Broker 4 is the first eligible replica in the target list, so it wins. Clients refresh their metadata and follow broker 4." },
+    { mode:"move", reps:{2:1,3:1,4:1}, leader:4, isr:[2,3,4], list:"[4, 2, 3]", adding:"", removing:"", thr:{},
+      cmd:"--verify  (completed; clearing broker-level and topic-level throttles)", note:"Run --verify until it removes the throttles.",
+      text:"<b>Verify.</b> <code>--verify</code> reports that the move completed, and it removes the throttle settings. If you never run it, the throttle settings stay. Those settings can slow a follower that needs to catch up after a restart." },
+    { mode:"hot", load:[70,10,10,10], on:[1,2,3,4],
+      text:"<b>A hot partition.</b> The bars show each partition's share of records on its leader broker. The producer uses the customer ID as the key, and one large customer sends 70% of the records. The hash of that key always gives partition 0, so broker 1 and its consumer do most of the work." },
+    { mode:"hot", load:[70,10,10,10], on:[4,2,3,1], moved:true,
+      text:"<b>Moving does not split it.</b> You move leadership for partition 0 to broker 4 and for partition 3 to broker 1. Now broker 4 is the busy broker. The customer still sends 70% of the records to one partition. If order permits, vary the key to spread the records across partitions." }
+  ];
+
+  var NS = "http://www.w3.org/2000/svg";
+  var dyn = document.getElementById("dyn");
+  var COLX = [40, 255, 470, 685], COLW = 175;
+
+  function el(name, attrs, text) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (text !== undefined) e.textContent = text;
+    dyn.appendChild(e);
+    return e;
+  }
+
+  function brokers(newOne) {
+    for (var b = 0; b < 4; b++) {
+      el("rect", { x: COLX[b], y: 20, width: COLW, height: 250, rx: 8, fill: "#f5f6f7", stroke: "#c3c7cd", "stroke-width": 1 });
+      el("text", { x: COLX[b] + 12, y: 44, "class": "t bold" }, "Broker " + (b + 1));
+      if (newOne && b === 3) el("text", { x: COLX[b] + 100, y: 44, "class": "t small" }, "(new)");
+    }
+  }
+
+  function drawMove(s) {
+    brokers(true);
+    for (var b = 1; b <= 4; b++) {
+      var x = COLX[b - 1] + 14, y = 70, w = COLW - 28, h = 60;
+      if (s.gone === b) {
+        el("rect", { x: x, y: y, width: w, height: h, rx: 6, fill: "#ffffff", stroke: "#b3261e", "stroke-width": 2, "stroke-dasharray": "6 4" });
+        el("text", { x: x + w / 2, y: y + 35, "text-anchor": "middle", "class": "t bad" }, "removed");
+        if (s.thr[b]) el("text", { x:x, y:y+114, "class":"t small" }, "L: leader throttle");
+        continue;
+      }
+      if (!(b in s.reps)) continue;
+      var fill = s.reps[b];
+      var isLeader = s.leader === b, inIsr = s.isr.indexOf(b) >= 0;
+      el("rect", { x: x, y: y, width: w, height: h, rx: 6, fill: "#ffffff", stroke: isLeader ? "#1d6b85" : "#8a9099", "stroke-width": isLeader ? 3 : 2 });
+      if (fill > 0) el("rect", { x: x + 3, y: y + 3, width: (w - 6) * fill, height: h - 6, rx: 4, fill: inIsr ? "#cfe3ea" : "#fde3c4" });
+      el("text", { x: x + w / 2, y: y + 26, "text-anchor": "middle", "class": "t bold" }, "orders-0");
+      el("text", { x: x + w / 2, y: y + 46, "text-anchor": "middle", "class": isLeader ? "t on" : "t small" }, isLeader ? "leader" : (s.proposed && b === 4 ? "caught up" : fill < 1 ? "copying " + Math.round(fill * 100) + "%" : "follower"));
+      el("text", { x: x, y: y + 82, "class": inIsr ? "t on" : "t bad" }, inIsr ? "in ISR" : "not in ISR yet");
+      if (s.thr[b]) {
+        var lbl = s.thr[b] === "L" ? "L: leader throttle" : "F: follower throttle";
+        el("rect", { x: x, y: y + 96, width: w, height: 26, rx: 4, fill: "#fff4e0", stroke: "#b26a00", "stroke-width": 1 });
+        el("text", { x: x + 8, y: y + 114, "class": "t small" }, lbl);
+      }
+    }
+    // Copy arrow from leader 1 to broker 4 while copying.
+    if (s.reps[4] !== undefined && s.reps[4] < 1 && s.leader === 1) {
+      el("line", { x1: COLX[0] + COLW - 14, y1: 230, x2: COLX[3] + 14, y2: 230, stroke: "#b26a00", "stroke-width": 3, "stroke-dasharray": "10 6" });
+      el("polygon", { points: (COLX[3] + 14) + ",230 " + (COLX[3] + 2) + ",223 " + (COLX[3] + 2) + ",237", fill: "#b26a00" });
+      el("text", { x: 450, y: 222, "text-anchor": "middle", "class": "t small" }, "copy from broker 1 under the shared quota");
+    }
+    el("line", { x1: 20, y1: 292, x2: 880, y2: 292, stroke: "#dadde1", "stroke-width": 1 });
+    el("text", { x: 20, y: 322, "class": "t bold" }, "Replica list: " + s.list);
+    if (s.adding) el("text", { x: 300, y: 322, "class": "t" }, "adding " + s.adding + "   removing " + s.removing);
+    el("text", { x: 20, y: 356, "class": "t bold" }, "ISR = [" + s.isr.join(", ") + "]");
+    el("text", { x: 300, y: 356, "class": "t" }, "Leader: broker " + s.leader);
+    el("text", { x: 20, y: 396, "class": "t bold" }, "Command:");
+    el("text", { x: 110, y: 396, "class": "t" }, s.cmd || "none in this step");
+    el("text", { x: 20, y: 432, "class": "t bold" }, "Note:");
+    el("text", { x: 110, y: 432, "class": "t" }, s.note);
+    // Legend
+    el("rect", { x: 20, y: 470, width: 22, height: 18, rx: 3, fill: "#cfe3ea", stroke: "#8a9099" });
+    el("text", { x: 50, y: 484, "class": "t small" }, "replica in the ISR");
+    el("rect", { x: 210, y: 470, width: 22, height: 18, rx: 3, fill: "#fde3c4", stroke: "#8a9099" });
+    el("text", { x: 240, y: 484, "class": "t small" }, "replica outside the ISR");
+    el("rect", { x: 430, y: 470, width: 22, height: 18, rx: 3, fill: "#ffffff", stroke: "#1d6b85", "stroke-width": 3 });
+    el("text", { x: 460, y: 484, "class": "t small" }, "leader (thick border)");
+  }
+
+  function drawHot(s) {
+    brokers(false);
+    var maxH = 180;
+    for (var p = 0; p < 4; p++) {
+      var b = s.on[p] - 1;
+      var x = COLX[b] + 50, w = COLW - 100;
+      var h = maxH * s.load[p] / 70;
+      var hot = s.load[p] >= 50;
+      el("rect", { x: x, y: 250 - h, width: w, height: h, rx: 4, fill: hot ? "#f6c6c2" : "#cfe3ea", stroke: hot ? "#b3261e" : "#1d6b85", "stroke-width": 2 });
+      el("text", { x: x + w / 2, y: 244 - h, "text-anchor": "middle", "class": hot ? "t bad" : "t on" }, s.load[p] + "%");
+      el("text", { x: x + w / 2, y: 266, "text-anchor": "middle", "class": "t small" }, "clicks-" + p);
+    }
+    el("line", { x1: 20, y1: 292, x2: 880, y2: 292, stroke: "#dadde1", "stroke-width": 1 });
+    el("text", { x: 20, y: 322, "class": "t bold" }, "Key: customer ID. One customer sends 70% of the records.");
+    el("text", { x: 20, y: 356, "class": "t" }, "The Java producer maps this customer ID to partition 0 with four partitions.");
+    el("text", { x: 20, y: 396, "class": s.moved ? "t bad" : "t" }, s.moved ? "After the move: broker 4 carries the hot partition. The problem only moved." : "Broker 1 and one consumer carry most of the load.");
+    el("text", { x: 20, y: 432, "class": "t" }, "If order permits, vary the key to distribute the traffic.");
+    el("rect", { x: 20, y: 470, width: 22, height: 18, rx: 3, fill: "#f6c6c2", stroke: "#b3261e" });
+    el("text", { x: 50, y: 484, "class": "t small" }, "hot partition (share of all records)");
+    el("rect", { x: 300, y: 470, width: 22, height: 18, rx: 3, fill: "#cfe3ea", stroke: "#1d6b85" });
+    el("text", { x: 330, y: 484, "class": "t small" }, "normal partition");
+  }
+
+  // Stack the brokers in rows so the labels stay readable on a phone.
+  var narrow = window.matchMedia("(max-width: 720px)");
+  var diagram = document.getElementById("diagram");
+  function drawNarrow(s) {
+    var move = s.mode === "move";
+    function label(x, y, value, style) {
+      el("text", { x:x, y:y, "class":"t " + (style || "") }, value);
+    }
+    label(12, 24, move ? "orders-0" : "clicks", "bold");
+    label(105, 24, move ? "Replica" : "Leader for", "bold");
+    label(228, 24, move ? "Throttle list" : "Records", "bold");
+    for (var b = 1; b <= 4; b++) {
+      var y = 34 + (b - 1) * 52;
+      var leader = move && s.leader === b;
+      var inIsr = move && s.isr.indexOf(b) >= 0;
+      el("rect", {x:6, y:y, width:348, height:46, rx:5, fill:inIsr ? "#e2f0f4" : "#f5f6f7",
+        stroke:leader ? "#1d6b85" : "#c3c7cd", "stroke-width":leader ? 2.5 : 1});
+      label(12, y + 28, "Broker " + b, "bold");
+      if (move) {
+        var state = s.gone === b ? "Removed" : "Empty";
+        if (b in s.reps) {
+          state = leader ? "Leader" : inIsr ? "Follower" : s.proposed ? "Caught up" : Math.round(s.reps[b] * 100) + "% copied";
+          if (!inIsr) el("rect", {x:105, y:y+35, width:100*s.reps[b], height:5, fill:"#b26a00"});
+        }
+        label(105, y + 28, state, leader ? "on" : "");
+        label(228, y + 28, s.thr[b] === "L" ? "L (leader)" : s.thr[b] === "F" ? "F (follower)" : "None");
+      } else {
+        var p = s.on.indexOf(b), hot = s.load[p] >= 50;
+        label(105, y + 28, "clicks-" + p, hot ? "bad" : "");
+        el("rect", {x:228, y:y+15, width:s.load[p], height:16, rx:3, fill:hot ? "#b3261e" : "#1d6b85"});
+        label(306, y + 28, s.load[p] + "%", hot ? "bad" : "on");
+      }
+    }
+    if (move) {
+      label(12, 263, "Replicas " + s.list, "bold");
+      label(12, 287, "ISR [" + s.isr.join(", ") + "]");
+      if (s.adding) label(190, 287, "Add 4, remove 1");
+      label(12, 314, s.proposed ? "Proposed ISR [1, 2, 3, 4]" :
+        s.adding ? "Broker 1 → broker 4 under a 50 MB/s quota" :
+        s.gone ? "Target [4, 2, 3]" : "Current assignment [1, 2, 3]", "on");
+    } else {
+      label(12, 263, "One customer sends 70% of all records.", "bold");
+      label(12, 287, "The key still maps to clicks-0.");
+      label(12, 314, "Broker " + s.on[0] + " leads the hot partition.", "bad");
+    }
+  }
+
+  var i = 0;
+  var back = document.getElementById("back"), next = document.getElementById("next");
+  var cap = document.getElementById("caption"), count = document.getElementById("count");
+  function show() {
+    while (dyn.firstChild) dyn.removeChild(dyn.firstChild);
+    var s = steps[i];
+    var width = narrow.matches ? 360 : 900, height = narrow.matches ? 330 : 520;
+    diagram.setAttribute("viewBox", "0 0 " + width + " " + height);
+    diagram.querySelector("rect").setAttribute("width", width);
+    diagram.querySelector("rect").setAttribute("height", height);
+    if (narrow.matches) drawNarrow(s);
+    else if (s.mode === "move") drawMove(s);
+    else drawHot(s);
+    cap.innerHTML = s.text;
+    document.getElementById('svgTitle').textContent = cap.textContent;
+    count.textContent = "Step " + (i + 1) + " of " + steps.length;
+    back.disabled = i === 0;
+    next.disabled = i === steps.length - 1;
+  }
+  back.addEventListener("click", function () { if (i > 0) { i--; show(); } });
+  next.addEventListener("click", function () { if (i < steps.length - 1) { i++; show(); } });
+  document.addEventListener("keydown", function (e) {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.target.closest && e.target.closest("input, textarea, select, [contenteditable]")) return;
+    if (e.key === "ArrowRight") { e.preventDefault(); next.click(); }
+    if (e.key === "ArrowLeft") { e.preventDefault(); back.click(); }
+  });
+  narrow.addEventListener('change', show);
+  show();
+})();
+</script>
+</body>
+</html>

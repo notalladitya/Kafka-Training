@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Replica placement and failure scenarios</title>
+<link rel="icon" href="../favicon.svg">
+<script>
+  // Follow the theme that the reader chose on the course site, if any.
+  try { var t = localStorage.getItem("theme"); if (t === "dark" || t === "light") document.documentElement.setAttribute("data-theme", t); } catch (e) {}
+</script>
+<style>
+  :root { --bg:#ffffff; --fg:#1c1e21; --muted:#525860; --card:#f5f6f7; --border:#dadde1; --accent:#1d6b85; --accent-fg:#ffffff; --link:#1d6b85; --focus:#1d6b85; --btn2:#ebedf0; --btn2fg:#1c1e21; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg:#1b1b1d; --fg:#e3e3e3; --muted:#b4b8be; --card:#242526; --border:#444950; --accent:#5cc0dc; --accent-fg:#1b1b1d; --link:#5cc0dc; --focus:#5cc0dc; --btn2:#303846; --btn2fg:#e3e3e3; }
+  }
+  :root[data-theme="dark"] { --bg:#1b1b1d; --fg:#e3e3e3; --muted:#b4b8be; --card:#242526; --border:#444950; --accent:#5cc0dc; --accent-fg:#1b1b1d; --link:#5cc0dc; --focus:#5cc0dc; --btn2:#303846; --btn2fg:#e3e3e3; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width:960px; margin:0 auto; padding:16px; overflow-wrap:break-word; }
+  #caption code, li code, p code { overflow-wrap:anywhere; }
+  .back-link { display:inline-block; font-size:0.875rem; margin:4px 0 8px; }
+  h1 { font-size:1.5rem; margin:0.2em 0 0.4em; }
+  h2 { font-size:1.15rem; margin:1.4em 0 0.4em; }
+  p, li { max-width:72ch; }
+  .muted { color:var(--muted); font-size:0.9rem; }
+  svg { width:100%; height:auto; display:block; border:1px solid var(--border); border-radius:8px; }
+  .controls { display:flex; gap:8px; align-items:center; margin:12px 0 4px; flex-wrap:wrap; }
+  button { border:0; border-radius:6px; padding:8px 18px; font:600 1rem system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; cursor:pointer; }
+  #next { background:var(--accent); color:var(--accent-fg); }
+  #back { background:var(--btn2); color:var(--btn2fg); }
+  button:disabled { opacity:0.45; cursor:default; }
+  #count { color:var(--accent); font-weight:600; }
+  .keys { margin-left:auto; }
+  :focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+  #caption { background:var(--card); border:1px solid var(--border); border-left:3px solid var(--accent); border-radius:6px; padding:12px 14px; min-height:7.5em; }
+  table { border-collapse:collapse; margin:8px 0; font-size:0.95rem; display:block; overflow-x:auto; max-width:100%; }
+  th, td { border:1px solid var(--border); padding:4px 10px; text-align:left; }
+  th { background:var(--card); }
+  @media (max-width:480px) { table { font-size:0.85rem; } th, td { padding:4px 6px; } td code { word-break:break-all; } }
+  code { font-family: ui-monospace, Consolas, monospace; font-size:0.92em; }
+  a { color:var(--link); }
+  /* SVG: the SVG keeps its white background in both themes. */
+  .t { font:14px system-ui, sans-serif; fill:#1c1e21; }
+  .t.small { font-size:12px; fill:#4a4f57; }
+  .t.bold { font-weight:700; }
+  .t.on { fill:#1d6b85; font-weight:700; }
+  .t.bad { fill:#b3261e; font-weight:700; }
+  .t.warn { fill:#8a5300; font-weight:700; }
+  .t.ok { fill:#1e6b2f; font-weight:700; }
+</style>
+</head>
+<body>
+<main>
+  <a class="back-link" href="../k5-1">Back to the course</a>
+  <h1>Replica placement and failure scenarios</h1>
+  <p class="muted">Sources: the Apache Kafka 4.4 docs, <a href="https://kafka.apache.org/44/operations/basic-kafka-operations/">Basic Kafka Operations</a> (racks), <a href="https://kafka.apache.org/44/design/design/">Design</a> (availability and durability guarantees) and <a href="https://kafka.apache.org/44/operations/eligible-leader-replicas/">Eligible Leader Replicas</a>, and the Kafka 4.4.0 source: <a href="https://github.com/apache/kafka/blob/4.4.0/metadata/src/main/java/org/apache/kafka/metadata/placement/StripedReplicaPlacer.java"><code>StripedReplicaPlacer.java</code></a> and <a href="https://github.com/apache/kafka/blob/4.4.0/metadata/src/main/java/org/apache/kafka/controller/PartitionChangeBuilder.java"><code>PartitionChangeBuilder.java</code></a>. Checked on 2026-12-22.</p>
+
+  <p>Six brokers share three zones. Zone A has brokers 1 and 4, zone B has 2 and 5, and zone C has 3 and 6. Each broker sets <code>broker.rack</code> to its zone unless a step says otherwise. The controller quorum runs separately and stays available.</p>
+  <p>Each chip shows a replica of partition P0, P1 or P2. Dark chips mark leaders. The table shows in-sync replicas (ISR) and eligible leader replicas (ELR). Producers use <code>acks=all</code>. Each step shows the result after the controller processes the failures and before any broker restarts.</p>
+
+  <svg id="diagram" viewBox="0 0 900 500" role="img" aria-labelledby="svgTitle">
+    <rect x="0" y="0" width="100%" height="100%" fill="#ffffff"/>
+    <title id="svgTitle">Replica placement and write results</title>
+    <g id="dyn"></g>
+  </svg>
+
+  <div class="controls">
+    <button id="back" type="button">Back</button>
+    <button id="next" type="button">Next</button>
+    <span class="muted" id="count"></span>
+    <span class="muted keys">You can also use the left and right arrow keys.</span>
+  </div>
+  <div id="caption" aria-live="polite"></div>
+
+  <h2>The rules in the diagram</h2>
+  <ul>
+    <li>With <code>broker.rack</code>, the controller spreads the replicas of each partition over <code>min(racks, RF)</code> racks. It takes racks in turn, then brokers in each rack in turn.</li>
+    <li>The controller fences a broker that misses heartbeats for <code>broker.session.timeout.ms</code> (default 9 s). It removes the broker from the ISR and tries to replace any leaders that the broker hosted.</li>
+    <li>The leader rejects new <code>acks=all</code> writes below <code>min.insync.replicas</code> (minISR). A surviving leader can serve records up to its high watermark. A partition without a leader cannot serve normal reads or writes.</li>
+    <li>When the ISR falls below minISR, departing members enter the ELR. If the ISR empties, the controller can elect an unfenced ELR member. When a broker registers again, the controller checks for an unclean shutdown and removes suspect replicas from the ELR.</li>
+  </ul>
+  <h2>What happens after zone A fails and then zone B fails?</h2>
+  <table>
+    <tr><th>Profile</th><th>One zone fails</th><th>Two zones fail</th></tr>
+    <tr><td>RF 3, minISR 2, racks set</td><td>Writes can resume on two copies</td><td>Writes stop. Leaders can serve committed records.</td></tr>
+    <tr><td>RF 3, minISR 1, racks set</td><td>Writes can resume on two copies</td><td>Writes continue on one copy at risk</td></tr>
+    <tr><td>RF 3, minISR 2, no racks</td><td>Some partitions stop writes</td><td>Some partitions go offline</td></tr>
+    <tr><td>RF 2, minISR 1, racks set</td><td>Some partitions write on one copy</td><td>Some partitions go offline</td></tr>
+  </table>
+  <p class="muted">The examples omit election delays, leader epochs, log truncation and replica recovery. They assume that all replicas start in sync and that ELR is on.</p>
+</main>
+
+<script>
+(function () {
+  var ZONES = [["A", [1, 4]], ["B", [2, 5]], ["C", [3, 6]]];
+  var PLACE = {
+    rack: { P0: [1, 2, 3], P1: [5, 6, 4], P2: [3, 1, 2] },
+    norack: { P0: [1, 4, 2], P1: [5, 2, 6], P2: [3, 6, 4] },
+    rf2: { P0: [1, 2], P1: [5, 6], P2: [3, 4] }
+  };
+  // Each step: placement, settings, brokers that are down, and one row for each partition.
+  var steps = [
+    { place: "rack", set: "RF 3, min.insync.replicas = 2, broker.rack set", down: [],
+      rows: [ ["P0", 1, [1, 2, 3], [], "ok"], ["P1", 5, [5, 6, 4], [], "ok"], ["P2", 3, [3, 1, 2], [], "ok"] ],
+      text: "<b>Rack-aware placement.</b> Each partition has one replica in each zone, because the controller takes the racks in turn. All replicas are in the ISR. Each <code>acks=all</code> write waits for 3 copies in 3 zones." },
+    { place: "rack", set: "RF 3, min.insync.replicas = 2, broker.rack set", down: [1],
+      rows: [ ["P0", 2, [2, 3], [], "ok"], ["P1", 5, [5, 6, 4], [], "ok"], ["P2", 3, [3, 2], [], "ok"] ],
+      text: "<b>One broker fails.</b> Broker 1 crashes. The controller fences it, removes it from each ISR and elects broker 2 as the new leader of P0. P0 and P2 each keep two ISR members. P1 keeps all three. During a planned stop, the controller tries to move leaders before the broker exits." },
+    { place: "rack", set: "RF 3, min.insync.replicas = 2, broker.rack set", down: [1, 4],
+      rows: [ ["P0", 2, [2, 3], [], "ok"], ["P1", 5, [5, 6], [], "ok"], ["P2", 3, [3, 2], [], "ok"] ],
+      text: "<b>A whole zone fails.</b> Broker 4 also stops, so zone A is offline. Each partition loses only one replica, because each zone holds one replica of each partition. Each ISR has two members, so writes can resume." },
+    { place: "rack", set: "RF 3, min.insync.replicas = 2, broker.rack set", down: [1, 4, 2, 5],
+      rows: [ ["P0", 3, [3], [2], "rejected"], ["P1", 6, [6], [5], "rejected"], ["P2", 3, [3], [2], "rejected"] ],
+      text: "<b>Two zones fail.</b> Zone B also fails. Each ISR has one member, below the minimum of 2. Producers get <code>NotEnoughReplicas</code>, and the high watermark stops. The replicas from zone B left the ISR last, so they enter the ELR. Leaders in zone C can still serve records up to the high watermark." },
+    { place: "rack", set: "RF 3, min.insync.replicas = 1, broker.rack set", down: [1, 4, 2, 5], risk: true,
+      rows: [ ["P0", 3, [3], [], "one copy"], ["P1", 6, [6], [], "one copy"], ["P2", 3, [3], [], "one copy"] ],
+      text: "<b>The same failure with minISR 1.</b> Now the ISR of 1 meets the minimum, so <code>acks=all</code> writes succeed on a single copy in zone C. The topic stays writable. If zone C goes offline, the records become unavailable. Loss of the only copy makes the loss permanent." },
+    { place: "rack", set: "RF 3, min.insync.replicas = 2, broker.rack set", down: [1, 4, 2, 5, 3, 6],
+      rows: [ ["P0", 0, [], [2, 3], "offline"], ["P1", 0, [], [5, 6], "offline"], ["P2", 0, [], [2, 3], "offline"] ],
+      text: "<b>All zones fail (minISR 2).</b> Zone C now fails after zones A and B. No partition has a leader. The controller still lists the last two ISR members in the ELR. When brokers register again, the controller removes replicas that had an unclean shutdown. If both sets are empty, the last known leader can return even if it lost unflushed records." },
+    { place: "norack", set: "RF 3, min.insync.replicas = 2, no broker.rack", down: [1, 4],
+      rows: [ ["P0", 2, [2], [4], "rejected"], ["P1", 5, [5, 2, 6], [], "ok"], ["P2", 3, [3, 6], [], "ok"] ],
+      text: "<b>No rack settings.</b> Without <code>broker.rack</code>, two replicas of one partition can share a zone. Here the controller fences brokers 1 and 4 in zone A, in that order. When it fences broker 4, P0 drops below minISR and broker 4 enters the ELR. P0 stops accepting writes. P1 and P2 keep working." },
+    { place: "rf2", set: "RF 2, min.insync.replicas = 1, broker.rack set", down: [1, 4], risk: true,
+      rows: [ ["P0", 2, [2], [], "one copy"], ["P1", 5, [5, 6], [], "ok"], ["P2", 3, [3], [], "one copy"] ],
+      text: "<b>RF 2.</b> Each partition has 2 replicas in 2 zones. When zone A fails, P0 and P2 keep one copy. With minISR 1, writes continue on that copy. Losing it can destroy the new records. With minISR 2, writes to P0 and P2 stop. Two copies and continued writes require a third replica." }
+  ];
+
+  var NS = "http://www.w3.org/2000/svg";
+  var dyn = document.getElementById("dyn");
+
+  function el(name, attrs, text) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (text !== undefined) e.textContent = text;
+    dyn.appendChild(e);
+    return e;
+  }
+
+  var compact = window.matchMedia("(max-width: 760px)");
+  function draw(s) {
+    while (dyn.firstChild) dyn.removeChild(dyn.firstChild);
+    var small = compact.matches;
+    var diagram = document.getElementById("diagram");
+    diagram.setAttribute("viewBox", small ? "0 0 360 350" : "0 0 900 500");
+    var place = PLACE[s.place];
+    document.getElementById("svgTitle").textContent = s.set + ". " + s.rows.map(function (r) {
+      return r[0] + ", replicas " + place[r[0]].join(", ") + ", leader " + (r[1] || "none") +
+        ", ISR " + (r[2].join(", ") || "empty") + ", ELR " + (r[3].join(", ") || "empty") + ", write " + r[4];
+    }).join(". ");
+    var leaders = {};
+    s.rows.forEach(function (r) { leaders[r[0]] = r[1]; });
+    var settings = small ? s.set.replace("min.insync.replicas = ", "minISR ") : "Settings: " + s.set;
+    el("text", { x: small ? 8 : 20, y: small ? 19 : 30, "class": "t bold" }, settings);
+    ZONES.forEach(function (z, zi) {
+      var zx = small ? 5 + zi * 118 : 20 + zi * 290;
+      var zoneDown = z[1].every(function (b) { return s.down.indexOf(b) >= 0; });
+      el("rect", { x: zx, y: small ? 29 : 45, width: small ? 114 : 270, height: small ? 158 : 185, rx: 8, fill: zoneDown ? "#f3f3f3" : "#f7fafb", stroke: zoneDown ? "#b3261e" : "#9fb8c2", "stroke-width": zoneDown ? 2 : 1, "stroke-dasharray": zoneDown ? "6 4" : "" });
+      el("text", { x: zx + (small ? 6 : 12), y: small ? 48 : 66, "class": zoneDown ? "t bad" : "t bold" }, "Zone " + z[0] + (zoneDown ? " (down)" : ""));
+      z[1].forEach(function (b, bi) {
+        var bx = small ? zx + 5 : zx + 12 + bi * 128, by = small ? 55 + bi * 66 : 78;
+        var down = s.down.indexOf(b) >= 0;
+        el("rect", { x: bx, y: by, width: small ? 104 : 118, height: small ? 60 : 140, rx: 6, fill: "#ffffff", stroke: down ? "#b3261e" : "#1d6b85", "stroke-width": 2, opacity: down ? 0.55 : 1 });
+        el("text", { x: bx + (small ? 5 : 10), y: by + 20, "class": down ? "t bad" : "t bold" }, (small && down ? "Down " : "Broker ") + b + (!small && down ? " down" : ""));
+        var row = 0;
+        ["P0", "P1", "P2"].forEach(function (p) {
+          if (place[p].indexOf(b) < 0) return;
+          var lead = !down && leaders[p] === b;
+          var cy = small ? by + 28 : 110 + row * 34;
+          var cx = small ? bx + 5 + row * 33 : bx + 10;
+          el("rect", { x: cx, y: cy, width: small ? 28 : 98, height: 26, rx: 4, fill: down ? "#e4e6e9" : (lead ? "#1d6b85" : "#cfe3ea"), stroke: down ? "#9aa0a6" : "#1d6b85", "stroke-width": 1.5 });
+          el("text", { x: cx + (small ? 14 : 49), y: cy + 18, "text-anchor": "middle", "class": "t", fill: lead ? "#ffffff" : "#1c1e21", style: lead ? "fill:#ffffff;font-weight:700" : "" }, p + (lead && !small ? " leader" : ""));
+          row++;
+        });
+      });
+    });
+    // Table of partitions
+    var cols = small ? [7, 39, 109, 164, 226, 276] : [20, 120, 250, 350, 480, 600];
+    var heads = small ? ["ID", "Replicas", "Leader", "ISR", "ELR", "Write"] : ["Partition", "Replicas", "Leader", "ISR", "ELR", "acks=all write"];
+    if (!small) el("line", { x1: 20, y1: 262, x2: 880, y2: 262, stroke: "#dadde1", "stroke-width": 1 });
+    heads.forEach(function (h, i) { el("text", { x: cols[i], y: small ? 210 : 285, "class": "t bold" }, h); });
+    s.rows.forEach(function (r, i) {
+      var y = small ? 236 + i * 27 : 320 + i * 36;
+      var res = r[4];
+      var resText = { ok: "accepted (2 or more copies)", rejected: "rejected: NotEnoughReplicas", "one copy": "accepted on ONE copy", offline: "offline: no leader" }[res];
+      if (small) resText = { ok: "OK", rejected: "Rejected", "one copy": "One copy", offline: "Offline" }[res];
+      var resClass = { ok: "t ok", rejected: "t warn", "one copy": "t bad", offline: "t bad" }[res];
+      el("text", { x: cols[0], y: y, "class": "t bold" }, r[0]);
+      el("text", { x: cols[1], y: y, "class": "t" }, "[" + place[r[0]].join(", ") + "]");
+      el("text", { x: cols[2], y: y, "class": r[1] ? "t on" : "t bad" }, r[1] ? (small ? "" : "broker ") + r[1] : "none");
+      el("text", { x: cols[3], y: y, "class": "t" }, "[" + r[2].join(", ") + "]");
+      el("text", { x: cols[4], y: y, "class": "t" }, r[3].length ? "[" + r[3].join(", ") + "]" : "-");
+      el("text", { x: cols[5], y: y, "class": resClass }, resText);
+    });
+    if (small) {
+      el("text", { x: 8, y: 316, "class": "t on" }, "Dark chips mark leaders.");
+      el("text", { x: 8, y: 338, "class": s.risk ? "t bad" : "t" },
+        s.risk ? "One copy puts new records at risk." : "Gray chips mark offline replicas.");
+      return;
+    }
+    el("line", { x1: 20, y1: 432, x2: 880, y2: 432, stroke: "#dadde1", "stroke-width": 1 });
+    // Legend
+    el("rect", { x: 20, y: 455, width: 22, height: 18, rx: 3, fill: "#1d6b85", stroke: "#1d6b85" });
+    el("text", { x: 50, y: 469, "class": "t small" }, "leader replica");
+    el("rect", { x: 170, y: 455, width: 22, height: 18, rx: 3, fill: "#cfe3ea", stroke: "#1d6b85" });
+    el("text", { x: 200, y: 469, "class": "t small" }, "follower replica");
+    el("rect", { x: 330, y: 455, width: 22, height: 18, rx: 3, fill: "#e4e6e9", stroke: "#9aa0a6" });
+    el("text", { x: 360, y: 469, "class": "t small" }, "replica on a broker that is down");
+    if (s.risk) el("text", { x: 620, y: 469, "class": "t bad" }, "Risk: acknowledged data on one copy");
+  }
+
+  var i = 0;
+  var back = document.getElementById("back"), next = document.getElementById("next");
+  var cap = document.getElementById("caption"), count = document.getElementById("count");
+  function show() {
+    draw(steps[i]);
+    cap.innerHTML = steps[i].text;
+    count.textContent = "Step " + (i + 1) + " of " + steps.length;
+    back.disabled = i === 0;
+    next.disabled = i === steps.length - 1;
+  }
+  back.addEventListener("click", function () { if (i > 0) { i--; show(); } });
+  next.addEventListener("click", function () { if (i < steps.length - 1) { i++; show(); } });
+  document.addEventListener("keydown", function (e) {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.target.closest && e.target.closest("input, textarea, select, [contenteditable]")) return;
+    if (e.key === "ArrowRight") { e.preventDefault(); next.click(); }
+    if (e.key === "ArrowLeft") { e.preventDefault(); back.click(); }
+  });
+  compact.addEventListener("change", function () { draw(steps[i]); });
+  show();
+})();
+</script>
+</body>
+</html>

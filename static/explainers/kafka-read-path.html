@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Page cache, zero-copy and TLS in a Kafka broker</title>
+<link rel="icon" href="../favicon.svg">
+<script>
+  // Follow the theme that the reader chose on the course site, if any.
+  try { var t = localStorage.getItem("theme"); if (t === "dark" || t === "light") document.documentElement.setAttribute("data-theme", t); } catch (e) {}
+</script>
+<style>
+  :root { --bg:#ffffff; --fg:#1c1e21; --muted:#525860; --card:#f5f6f7; --border:#dadde1; --accent:#1d6b85; --accent-fg:#ffffff; --link:#1d6b85; --focus:#1d6b85; --btn2:#ebedf0; --btn2fg:#1c1e21; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg:#1b1b1d; --fg:#e3e3e3; --muted:#b4b8be; --card:#242526; --border:#444950; --accent:#5cc0dc; --accent-fg:#1b1b1d; --link:#5cc0dc; --focus:#5cc0dc; --btn2:#303846; --btn2fg:#e3e3e3; }
+  }
+  :root[data-theme="dark"] { --bg:#1b1b1d; --fg:#e3e3e3; --muted:#b4b8be; --card:#242526; --border:#444950; --accent:#5cc0dc; --accent-fg:#1b1b1d; --link:#5cc0dc; --focus:#5cc0dc; --btn2:#303846; --btn2fg:#e3e3e3; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width:960px; margin:0 auto; padding:16px; overflow-wrap:break-word; }
+  #caption code, li code, p code { overflow-wrap:anywhere; }
+  .back-link { display:inline-block; font-size:0.875rem; margin:4px 0 8px; }
+  h1 { font-size:1.5rem; margin:0.2em 0 0.4em; }
+  h2 { font-size:1.15rem; margin:1.4em 0 0.4em; }
+  p, li { max-width:72ch; }
+  .muted { color:var(--muted); font-size:0.9rem; }
+  svg { box-sizing:border-box; width:100%; height:auto; display:block; border:1px solid var(--border); border-radius:8px; }
+  #count { color:var(--accent); font-weight:600; }
+  .controls { display:flex; gap:8px; align-items:center; margin:12px 0 4px; flex-wrap:wrap; }
+  button { border:0; border-radius:6px; padding:8px 18px; font:600 1rem system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; cursor:pointer; }
+  #next { background:var(--accent); color:var(--accent-fg); }
+  #back { background:var(--btn2); color:var(--btn2fg); }
+  button:disabled { opacity:0.45; cursor:default; }
+  .keys { margin-left:auto; }
+  :focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+  #caption { background:var(--card); border:1px solid var(--border); border-left:3px solid var(--accent); border-radius:6px; padding:12px 14px; min-height:7.5em; }
+  table { border-collapse:collapse; margin:8px 0; font-size:0.95rem; display:block; overflow-x:auto; max-width:100%; }
+  th, td { border:1px solid var(--border); padding:4px 10px; text-align:left; }
+  th { background:var(--card); }
+  @media (max-width:480px) { table { font-size:0.85rem; } th, td { padding:4px 6px; } td code { word-break:break-all; } }
+  code { font-family: ui-monospace, Consolas, monospace; font-size:0.92em; }
+  a { color:var(--link); }
+  /* SVG: the SVG keeps its white background in both themes. */
+  .t { font:14px system-ui, sans-serif; fill:#1c1e21; }
+  .t.small { font-size:12px; fill:#4a4f57; }
+  .t.bold { font-weight:700; }
+  .t.on { fill:#1d6b85; font-weight:700; }
+  .t.bad { fill:#b3261e; font-weight:700; }
+</style>
+</head>
+<body>
+<main>
+  <a class="back-link" href="../k5-4">Back to the course</a>
+  <h1>Page cache, zero-copy and TLS in a Kafka broker</h1>
+  <p>Follow one batch through a Linux broker. The <b>page cache</b> holds recent file data in memory. Blue marks the active path. Red marks a delay or extra work.</p>
+
+  <svg id="diagram" viewBox="0 0 900 520" role="img" aria-labelledby="svgTitle">
+    <title id="svgTitle">The write path and three read paths in a Kafka broker: a caught-up consumer, a lagging consumer and a TLS consumer</title>
+    <rect x="0" y="0" width="100%" height="100%" fill="#ffffff"/>
+    <defs>
+      <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1d6b85"/></marker>
+      <marker id="ahbad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b3261e"/></marker>
+    </defs>
+    <g id="dyn"></g>
+  </svg>
+
+  <div class="controls">
+    <button id="back" type="button">Back</button>
+    <button id="next" type="button">Next</button>
+    <span class="muted" id="count"></span>
+    <span class="muted keys">You can also use the left and right arrow keys.</span>
+  </div>
+  <div id="caption" aria-live="polite"></div>
+
+  <h2>The rules in the diagram</h2>
+  <ul>
+    <li>The broker appends batches to the log. Linux normally writes the pages to disk later. Kafka can also request a flush (K5.1).</li>
+    <li>On a plaintext listener, the broker sends log data with <code>FileChannel.transferTo</code>. On Linux, this can use <code>sendfile</code> to keep the file data inside the kernel.</li>
+    <li>On a TLS listener, the broker reads the file data into a buffer, encrypts it and writes it to the socket. Kafka uses a direct buffer outside the Java heap for this step.</li>
+    <li>One network thread serves many connections. If a disk read blocks that thread during <code>sendfile</code>, other connections on it also wait.</li>
+  </ul>
+  <table>
+    <tr><th>What to watch</th><th>Where</th><th>What it tells you</th></tr>
+    <tr><td>Disk read rate on the data disks</td><td>OS metrics</td><td>Cache hits can keep this rate low. A rise during a replay can indicate cache misses.</td></tr>
+    <tr><td><code>NetworkProcessorAvgIdlePercent</code></td><td>broker JMX</td><td>The docs suggest a value above 0.3. A drop with no rise in requests can mean blocked network threads.</td></tr>
+    <tr><td><code>RequestHandlerAvgIdlePercent</code></td><td>broker JMX</td><td>Idle time of the I/O threads. The docs also suggest a value above 0.3.</td></tr>
+    <tr><td><code>records-lag-max</code></td><td>consumer JMX</td><td>Check whether the largest lag in records rises at the same time as disk reads.</td></tr>
+  </table>
+  <p class="muted">The diagram follows local log data. It omits replication, index lookups, compression and reads from tiered storage. Kafka 4.4 handles TLS in the Java process.</p>
+  <p class="muted">See the Apache Kafka 4.4 docs on <a href="https://kafka.apache.org/44/design/design/">Design</a> and <a href="https://kafka.apache.org/44/operations/hardware-and-os/">Hardware and OS</a>. Compare the Kafka 4.4.0 classes <a href="https://github.com/apache/kafka/blob/4.4.0/clients/src/main/java/org/apache/kafka/common/network/PlaintextTransportLayer.java"><code>PlaintextTransportLayer</code></a> and <a href="https://github.com/apache/kafka/blob/4.4.0/clients/src/main/java/org/apache/kafka/common/network/SslTransportLayer.java"><code>SslTransportLayer</code></a> in <code>transferFrom</code>. For the idle fractions, see <a href="https://kafka.apache.org/44/operations/monitoring/">Monitoring</a>. See also <a href="https://issues.apache.org/jira/browse/KAFKA-7504">KAFKA-7504</a>. Checked on 2026-12-22.</p>
+</main>
+
+<script>
+(function () {
+  var wideBoxes = {
+    prod: { x:20,  y:70,  w:150, h:46, label:"Producer" },
+    consA:{ x:20,  y:250, w:150, h:46, label:"Consumer A", sub:"caught up" },
+    consB:{ x:20,  y:345, w:150, h:46, label:"Consumer B", sub:"lagging" },
+    net:  { x:330, y:70,  w:150, h:50, label:"Network threads" },
+    queue:{ x:500, y:70,  w:120, h:50, label:"Request queue" },
+    io:   { x:640, y:70,  w:150, h:50, label:"I/O threads" },
+    tls:  { x:430, y:140, w:360, h:44, label:"Read buffer + TLS encryption" },
+    sock: { x:330, y:250, w:150, h:60, label:"Socket buffers", sub:"to the network card" },
+    pc:   { x:560, y:250, w:230, h:60, label:"Page cache", sub:"recent log data in RAM" },
+    disk: { x:560, y:440, w:230, h:50, label:"Disk (log segments)" }
+  };
+  var wideArrows = {
+    p2n:   { d:"M170,93 L328,93", label:"produce request", lx:182, ly:85 },
+    n2q:   { d:"M480,95 L498,95" },
+    q2io:  { d:"M620,95 L638,95" },
+    io2pc: { d:"M715,120 L715,248", label:"write()", lx:725, ly:174 },
+    pc2disk:{ d:"M640,310 L640,438", label:"flush later", lx:560, ly:400 },
+    disk2pc:{ d:"M740,438 L740,312", label:"read from disk", lx:750, ly:400 },
+    pc2sock:{ d:"M560,280 L482,280", label:"sendfile", lx:495, ly:267 },
+    sock2a:{ d:"M330,272 L172,272", label:"fetch response", lx:200, ly:264 },
+    sock2b:{ d:"M330,300 L172,365", label:"fetch response", lx:215, ly:385 },
+    pc2tls:{ d:"M620,248 L620,186", label:"copy", lx:631, ly:215 },
+    tls2sock:{ d:"M455,184 V248", label:"encrypted data", lx:338, ly:215 }
+  };
+  // Keep the labels near their natural size on narrow screens.
+  var compactBoxes = {
+    prod:  { x:12, y:6, w:100, h:34, label:"Producer" },
+    net:   { x:12, y:83, w:100, h:42, label:"Network", sub:"threads" },
+    queue: { x:135, y:83, w:86, h:42, label:"Request", sub:"queue" },
+    io:    { x:244, y:83, w:100, h:42, label:"I/O threads" },
+    tls:   { x:67, y:139, w:227, h:32, label:"Buffer + TLS encryption" },
+    sock:  { x:12, y:221, w:112, h:44, label:"Socket", sub:"buffers" },
+    pc:    { x:220, y:221, w:124, h:44, label:"Page cache", sub:"log data in RAM" },
+    consA: { x:12, y:314, w:112, h:44, label:"Consumer A", sub:"caught up" },
+    consB: { x:12, y:314, w:112, h:44, label:"Consumer B", sub:"lagging" },
+    disk:  { x:220, y:314, w:124, h:44, label:"Disk", sub:"log segments" }
+  };
+  var compactArrows = {
+    p2n:    { d:"M62,40 V81", label:"produce request", lx:122, ly:31 },
+    n2q:    { d:"M112,104 H133" },
+    q2io:   { d:"M221,104 H242" },
+    io2pc:  { d:"M294,125 V219", label:"write()", lx:230, ly:160 },
+    pc2disk:{ d:"M282,265 V312", label:"flush later", lx:202, ly:298 },
+    disk2pc:{ d:"M282,314 V267", label:"disk read", lx:201, ly:297 },
+    pc2sock:{ d:"M220,243 H126", label:"sendfile", lx:145, ly:235 },
+    sock2a: { d:"M68,265 V312", label:"fetch response", lx:80, ly:297 },
+    sock2b: { d:"M68,265 V312", label:"response", lx:81, ly:297 },
+    pc2tls: { d:"M282,221 V173", label:"copy", lx:292, ly:194 },
+    tls2sock:{ d:"M104,171 V219", label:"encrypted data", lx:115, ly:194 }
+  };
+  var steps = [
+    { on:["prod","net","queue","io","pc"], arrows:["p2n","n2q","q2io","io2pc"], bad:[], badArrows:[],
+      text:"<b>Write.</b> A network thread reads the produce request and puts it in the request queue. An I/O thread validates the batch and appends it to the log file with an ordinary write. The data lands in the page cache. By default, Kafka does not require a disk flush for each write." },
+    { on:["pc","disk"], arrows:["pc2disk"], bad:[], badArrows:[],
+      text:"<b>Flush.</b> Linux can group writes and send the pages to disk later. By default, Kafka relies on replication for durability between flushes. This example omits the other brokers." },
+    { on:["consA","net","sock","pc"], arrows:["pc2sock","sock2a"], bad:[], badArrows:[],
+      text:"<b>Caught-up read (zero-copy).</b> Consumer A asks for records that the broker wrote seconds ago. They are still in the page cache. The network thread uses <code>sendfile</code> to send them to the socket. The data stays in the kernel. This transfer needs no disk read." },
+    { on:["consA","net","sock","pc"], arrows:["pc2sock","sock2a"], bad:[], badArrows:[],
+      text:"<b>Many readers, one copy.</b> Followers and other consumer groups read the same recent data. Each of them gets it from the same pages in memory. The write already put the data there. Each connection needs a separate send, but the kernel can reuse the same pages." },
+    { on:["consB","net","sock","pc","disk"], arrows:["sock2b"], bad:["disk","net"], badArrows:["disk2pc","pc2sock"],
+      text:"<b>Lagging read (page cache miss).</b> Consumer B reads hours-old data that left the page cache. In this example, <code>sendfile</code> waits for a disk read on the network thread. Other responses on that thread wait too, so producers can see slow requests (KAFKA-7504). Old data can also push recent pages out of the cache." },
+    { on:["consA","net","sock","pc","tls"], arrows:["sock2a"], bad:["tls"], badArrows:["pc2tls","tls2sock"],
+      text:"<b>TLS read.</b> On a TLS listener, the broker cannot use <code>sendfile</code>, because encryption runs in the Java process. Kafka reads the bytes into a direct buffer, encrypts them and writes them to the socket. This path costs extra copies and CPU time." },
+    { on:["pc","io","net","queue","tls"], arrows:[], bad:[], badArrows:[],
+      text:"<b>Memory budget.</b> The Java heap, direct buffers, other processes and the page cache share RAM. The Kafka docs use 30 seconds of writes as a first estimate for the cache. At 100 MB/s, that is 3000 MB. Check disk reads and garbage collection (GC) pauses before you change the heap." }
+  ];
+
+  var NS = "http://www.w3.org/2000/svg";
+  var dyn = document.getElementById("dyn");
+  function el(name, attrs, text) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (text !== undefined) e.textContent = text;
+    dyn.appendChild(e);
+    return e;
+  }
+
+  function draw(s) {
+    while (dyn.firstChild) dyn.removeChild(dyn.firstChild);
+    var svg = document.getElementById("diagram");
+    var compact = svg.clientWidth < 700;
+    var BOX = compact ? compactBoxes : wideBoxes;
+    var ARROW = compact ? compactArrows : wideArrows;
+    svg.setAttribute("viewBox", compact ? "0 0 356 368" : "0 0 900 520");
+    if (compact) {
+      el("rect", { x:3, y:51, width:350, height:125, rx:8, fill:"#f3f6f8", stroke:"#c3c7cd" });
+      el("text", { x:125, y:71, "class":"t small" }, "Broker Java process");
+      el("rect", { x:3, y:202, width:350, height:73, rx:8, fill:"#f6f4ef", stroke:"#c3c7cd" });
+      el("text", { x:12, y:216, "class":"t small" }, "Linux kernel");
+    } else {
+      el("rect", { x:310, y:40, width:575, height:152, rx:8, fill:"#f3f6f8", stroke:"#c3c7cd" });
+      el("text", { x:320, y:58, "class":"t small" }, "Broker Java process (user space)");
+      el("rect", { x:310, y:226, width:575, height:104, rx:8, fill:"#f6f4ef", stroke:"#c3c7cd" });
+      el("text", { x:320, y:243, "class":"t small" }, "Linux kernel");
+    }
+    // Boxes
+    for (var k in BOX) {
+      if (k === "tls" && s.on.indexOf(k) < 0) continue;
+      if (compact && (k === "consA" || k === "consB" || k === "prod") && s.on.indexOf(k) < 0) continue;
+      var b = BOX[k];
+      if (k === "consA" && i === 3) b = Object.assign({}, b, { label:"Many readers", sub:"caught up" });
+      var isBad = s.bad.indexOf(k) >= 0, isOn = s.on.indexOf(k) >= 0;
+      var fill = isBad ? "#f9dedc" : (isOn ? "#cfe3ea" : "#ffffff");
+      var stroke = isBad ? "#b3261e" : (isOn ? "#1d6b85" : "#c3c7cd");
+      el("rect", { x:b.x, y:b.y, width:b.w, height:b.h, rx:6, fill:fill, stroke:stroke, "stroke-width": (isOn || isBad) ? 2 : 1 });
+      el("text", { x:b.x + b.w / 2, y:b.y + (b.sub ? b.h / 2 - 2 : b.h / 2 + 5), "text-anchor":"middle", "class": isBad ? "t bad" : (isOn ? "t on" : "t") }, b.label);
+      if (b.sub) el("text", { x:b.x + b.w / 2, y:b.y + b.h / 2 + 15, "text-anchor":"middle", "class":"t small" }, b.sub);
+    }
+    // Arrows
+    function arrow(id, bad) {
+      var a = ARROW[id];
+      el("path", { d:a.d, fill:"none", stroke: bad ? "#b3261e" : "#1d6b85", "stroke-width":3, "marker-end": bad ? "url(#ahbad)" : "url(#ah)" });
+      if (a.label) el("text", { x:a.lx, y:a.ly, "class": bad ? "t bad" : "t on" }, a.label);
+    }
+    s.arrows.forEach(function (id) { arrow(id, false); });
+    s.badArrows.forEach(function (id) { arrow(id, true); });
+    if (compact) return;
+    // Legend
+    el("rect", { x:20, y:440, width:22, height:16, rx:3, fill:"#cfe3ea", stroke:"#1d6b85", "stroke-width":2 });
+    el("text", { x:50, y:453, "class":"t small" }, "active path");
+    el("rect", { x:20, y:466, width:22, height:16, rx:3, fill:"#f9dedc", stroke:"#b3261e", "stroke-width":2 });
+    el("text", { x:50, y:479, "class":"t small" }, "delay or extra work");
+  }
+
+  var i = 0;
+  var back = document.getElementById("back"), next = document.getElementById("next");
+  var cap = document.getElementById("caption"), count = document.getElementById("count");
+  function show() {
+    draw(steps[i]);
+    cap.innerHTML = steps[i].text;
+    count.textContent = "Step " + (i + 1) + " of " + steps.length;
+    back.disabled = i === 0;
+    next.disabled = i === steps.length - 1;
+  }
+  back.addEventListener("click", function () { if (i > 0) { i--; show(); } });
+  next.addEventListener("click", function () { if (i < steps.length - 1) { i++; show(); } });
+  document.addEventListener("keydown", function (e) {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.target.closest && e.target.closest("input, textarea, select, [contenteditable]")) return;
+    if (e.key === "ArrowRight") { e.preventDefault(); next.click(); }
+    if (e.key === "ArrowLeft") { e.preventDefault(); back.click(); }
+  });
+  window.addEventListener("resize", function () { draw(steps[i]); });
+  show();
+})();
+</script>
+</body>
+</html>

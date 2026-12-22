@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kafka security request path</title>
+<link rel="icon" href="../favicon.svg">
+<script>
+  // Follow the theme that the reader chose on the course site, if any.
+  try { var t = localStorage.getItem("theme"); if (t === "dark" || t === "light") document.documentElement.setAttribute("data-theme", t); } catch (e) {}
+</script>
+<style>
+  :root { --bg:#ffffff; --fg:#1c1e21; --muted:#525860; --card:#f5f6f7; --border:#dadde1; --accent:#1d6b85; --accent-fg:#ffffff; --link:#1d6b85; --focus:#1d6b85; --btn2:#ebedf0; --btn2fg:#1c1e21; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg:#1b1b1d; --fg:#e3e3e3; --muted:#b4b8be; --card:#242526; --border:#444950; --accent:#5cc0dc; --accent-fg:#1b1b1d; --link:#5cc0dc; --focus:#5cc0dc; --btn2:#303846; --btn2fg:#e3e3e3; }
+  }
+  :root[data-theme="dark"] { --bg:#1b1b1d; --fg:#e3e3e3; --muted:#b4b8be; --card:#242526; --border:#444950; --accent:#5cc0dc; --accent-fg:#1b1b1d; --link:#5cc0dc; --focus:#5cc0dc; --btn2:#303846; --btn2fg:#e3e3e3; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width:960px; margin:0 auto; padding:16px; overflow-wrap:break-word; }
+  #caption code, li code, p code { overflow-wrap:anywhere; }
+  .back-link { display:inline-block; font-size:0.875rem; margin:4px 0 8px; }
+  h1 { font-size:1.5rem; margin:0.2em 0 0.4em; }
+  h2 { font-size:1.15rem; margin:1.4em 0 0.4em; }
+  p, li { max-width:72ch; }
+  .muted { color:var(--muted); font-size:0.9rem; }
+  svg { width:100%; height:auto; display:block; border:1px solid var(--border); border-radius:8px; }
+  .controls { display:flex; gap:8px; align-items:center; margin:12px 0 4px; flex-wrap:wrap; }
+  button { border:0; border-radius:6px; padding:8px 18px; font:600 1rem system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; cursor:pointer; }
+  #next { background:var(--accent); color:var(--accent-fg); }
+  #back { background:var(--btn2); color:var(--btn2fg); }
+  button:disabled { opacity:0.45; cursor:default; }
+  .keys { margin-left:auto; }
+  :focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+  #caption { background:var(--card); border:1px solid var(--border); border-left:3px solid var(--accent); border-radius:6px; padding:12px 14px; min-height:6.5em; }
+  table { border-collapse:collapse; margin:8px 0; font-size:0.95rem; display:block; overflow-x:auto; max-width:100%; }
+  th, td { border:1px solid var(--border); padding:4px 10px; text-align:left; }
+  th { background:var(--card); }
+  @media (max-width:480px) { table { font-size:0.85rem; } th, td { padding:4px 6px; } td code { word-break:break-all; } }
+  code { font-family: ui-monospace, Consolas, monospace; font-size:0.92em; }
+  a { color:var(--link); }
+  /* SVG: the SVG keeps its white background in both themes. */
+  .t { font:14px system-ui, sans-serif; fill:#1c1e21; }
+  .t.small { font-size:12px; fill:#4a4f57; }
+  .t.bold { font-weight:700; }
+  .t.on { fill:#1d6b85; font-weight:700; }
+  .t.bad { fill:#b3261e; font-weight:700; }
+</style>
+</head>
+<body>
+<main>
+  <a class="back-link" href="../k5-3">Back to the course</a>
+  <h1>The path of one secure request</h1>
+  <p>A client with the user name <code>alice</code> connects to a broker in a KRaft cluster. The broker listener <code>CLIENT</code> uses <code>SASL_SSL</code> with the mechanism <code>SCRAM-SHA-512</code>. Every node uses <code>StandardAuthorizer</code>. The <b>blue</b> parts take part in the current step. A <b>red</b> part rejects the request. Use <b>Next</b> to step through.</p>
+
+  <svg id="diagram" viewBox="0 0 900 540" role="img" aria-labelledby="svgTitle">
+    <title id="svgTitle">Kafka security checks</title>
+    <rect x="0" y="0" width="900" height="540" fill="#ffffff"/>
+    <g id="static"></g>
+    <g id="dyn"></g>
+  </svg>
+
+  <div class="controls">
+    <button id="back" type="button">Back</button>
+    <button id="next" type="button">Next</button>
+    <span class="muted" id="count"></span>
+    <span class="muted keys">You can also use the left and right arrow keys.</span>
+  </div>
+  <div id="caption" aria-live="polite"></div>
+
+  <h2>The rules in the diagram</h2>
+  <ul>
+    <li><code>listener.security.protocol.map</code> gives each listener name one of four protocols: <code>PLAINTEXT</code>, <code>SSL</code>, <code>SASL_PLAINTEXT</code> or <code>SASL_SSL</code>. With <code>PLAINTEXT</code>, the principal is <code>User:ANONYMOUS</code>.</li>
+    <li>The client checks the broker certificate against its truststore and checks the host name against the certificate. <code>ssl.endpoint.identification.algorithm=https</code> is the default since Kafka 2.0.</li>
+    <li>After authentication, the connection has one principal, for example <code>User:alice</code>. Quotas, ACLs and the audit log all use this principal.</li>
+    <li>The authorizer allows a super user at once. For other principals, a matching DENY rule wins over a matching ALLOW rule. Without an applicable ALLOW rule, the authorizer denies access by default. The setting <code>allow.everyone.if.no.acl.found=true</code> opens only resources that no ACL covers.</li>
+    <li>Without an authorizer, every principal has full access.</li>
+  </ul>
+  <table>
+    <tr><th>Setting</th><th>Where</th><th>Default in Kafka 4.4</th></tr>
+    <tr><td><code>authorizer.class.name</code></td><td>every broker and controller</td><td>empty (no authorization)</td></tr>
+    <tr><td><code>allow.everyone.if.no.acl.found</code></td><td>every broker and controller</td><td><code>false</code></td></tr>
+    <tr><td><code>ssl.client.auth</code></td><td>listener</td><td><code>none</code></td></tr>
+    <tr><td><code>ssl.endpoint.identification.algorithm</code></td><td>client and broker</td><td><code>https</code></td></tr>
+    <tr><td><code>ssl.enabled.protocols</code></td><td>client and broker</td><td><code>TLSv1.2,TLSv1.3</code></td></tr>
+    <tr><td><code>connections.max.reauth.ms</code></td><td>broker or listener and mechanism</td><td>0 (no extra time limit)</td></tr>
+  </table>
+  <p class="muted">Not shown: mutual TLS (mTLS), where the broker also checks a client certificate, OAUTHBEARER token checks, Kerberos, quotas, and the TLS details of the controller listener.</p>
+  <h2>Sources</h2>
+  <p class="muted">The Kafka 4.4 docs cover <a href="https://kafka.apache.org/44/security/listener-configuration/">listener configuration</a>, <a href="https://kafka.apache.org/44/security/authentication-using-sasl/">SASL</a>, <a href="https://kafka.apache.org/44/security/authorization-and-acls/">ACLs</a> and the <a href="https://kafka.apache.org/44/security/security-model/">security model</a>. See <a href="https://github.com/apache/kafka/blob/4.4.0/core/src/main/scala/kafka/server/KafkaApis.scala#L924">KafkaApis.scala</a> for request checks and <a href="https://github.com/apache/kafka/blob/4.4.0/metadata/src/main/java/org/apache/kafka/metadata/authorizer/StandardAuthorizerData.java">StandardAuthorizerData.java</a> for audit decisions. Checked on 2026-12-22.</p>
+</main>
+
+<script>
+(function () {
+  var NS = "http://www.w3.org/2000/svg";
+  var st = document.getElementById("static"), dyn = document.getElementById("dyn");
+  function el(parent, name, attrs, text) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (text !== undefined) e.textContent = text;
+    parent.appendChild(e);
+    return e;
+  }
+  // Boxes: id -> [x, y, w, h, title, detail]
+  var boxes = {
+    client: [20, 70, 170, 250, "Client (alice)", "protocol: SASL_SSL"],
+    listener: [300, 60, 290, 60, "Listener CLIENT :9092", "map: CLIENT -> SASL_SSL"],
+    tls: [300, 135, 290, 60, "TLS layer", "broker certificate, encryption"],
+    sasl: [300, 210, 290, 60, "SASL layer: SCRAM-SHA-512", "result: a principal"],
+    authz: [300, 285, 290, 60, "StandardAuthorizer", "super.users, ACLs, default DENY"],
+    handler: [300, 360, 290, 60, "Request handler and log", "writes records, sends replies"],
+    clisten: [650, 60, 230, 60, "Controller listener :9093", "not for clients"],
+    ctrl: [650, 135, 230, 60, "Active controller", "authorizes admin requests"],
+    meta: [650, 210, 230, 135, "Metadata log", ""]
+  };
+  var order = ["client", "listener", "tls", "sasl", "authz", "handler", "clisten", "ctrl", "meta"];
+  var rects = {};
+  el(st, "rect", { x: 285, y: 30, width: 320, height: 405, rx: 10, fill: "none", stroke: "#8a9099", "stroke-dasharray": "6 4" });
+  el(st, "text", { x: 293, y: 50, "class": "t small" }, "Broker 1");
+  el(st, "rect", { x: 632, y: 30, width: 266, height: 330, rx: 10, fill: "none", stroke: "#8a9099", "stroke-dasharray": "6 4" });
+  el(st, "text", { x: 640, y: 50, "class": "t small" }, "Controller node");
+  order.forEach(function (id) {
+    var b = boxes[id];
+    rects[id] = el(st, "rect", { x: b[0], y: b[1], width: b[2], height: b[3], rx: 6, fill: "#f5f6f7", stroke: "#c3c7cd", "stroke-width": 1.5 });
+    el(st, "text", { x: b[0] + 10, y: b[1] + 24, "class": "t bold" }, b[4]);
+    if (b[5]) el(st, "text", { x: b[0] + 10, y: b[1] + 44, "class": "t small" }, b[5]);
+  });
+  el(st, "text", { x: 30, y: 140, "class": "t small" }, "truststore: broker CA");
+  el(st, "text", { x: 30, y: 160, "class": "t small" }, "user alice + password");
+  el(st, "text", { x: 660, y: 258, "class": "t small" }, "SCRAM credentials (salted)");
+  el(st, "text", { x: 660, y: 280, "class": "t small" }, "ACL records");
+  el(st, "text", { x: 660, y: 302, "class": "t small" }, "quotas, topics, configs");
+  el(st, "text", { x: 660, y: 330, "class": "t small" }, "every node replays it");
+  el(st, "defs", {});
+  var defs = st.lastChild;
+  var mk = el(defs, "marker", { id: "arrow", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" });
+  el(mk, "path", { d: "M0,0 L10,5 L0,10 z", fill: "#1d6b85" });
+  var mkb = el(defs, "marker", { id: "arrowbad", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" });
+  el(mkb, "path", { d: "M0,0 L10,5 L0,10 z", fill: "#b3261e" });
+
+  var steps = [
+    { on: ["client", "listener"], arrows: [[190, 110, 300, 90, "connect", 245, 85]],
+      status: "Principal: none yet",
+      text: "<b>Listener.</b> The client connects to <code>localhost:9092</code>. The broker finds the listener for this port, <code>CLIENT</code>. <code>listener.security.protocol.map</code> maps <code>CLIENT</code> to <code>SASL_SSL</code>: first TLS, then SASL. A second listener, <code>CONTROLLER</code>, carries KRaft traffic and must not face clients." },
+    { on: ["client", "tls"], arrows: [[300, 165, 190, 165, "certificate", 245, 155]],
+      status: "Principal: none yet. The channel is encrypted.",
+      text: "<b>TLS handshake.</b> The broker sends its certificate chain. The client checks the chain against its truststore. It also checks that the certificate names <code>localhost</code>. TLS then encrypts the Kafka traffic." },
+    { on: ["client", "tls"], arrows: [[300, 165, 190, 165, "certificate", 245, 155]], bad: ["tls"],
+      status: "Rejected: SSL handshake failed",
+      text: "<b>Wrong host name.</b> Suppose that the client uses <code>127.0.0.1</code>, but the certificate names only <code>localhost</code>. Host name verification fails before SCRAM starts. Switch back to <code>localhost</code> to continue." },
+    { on: ["client", "sasl", "meta"], arrows: [[190, 240, 300, 240, "SCRAM", 245, 230], [650, 275, 592, 245, "copy", 621, 300]],
+      status: "Principal: User:alice",
+      text: "<b>SASL with SCRAM.</b> The client proves that it knows the password, but it does not send the password. The broker checks the proof against the salted credentials. The controllers store these in the metadata log, and every broker has a copy. The connection now has the principal <code>User:alice</code>." },
+    { on: ["client", "authz", "meta"], arrows: [[190, 300, 300, 315, "Metadata", 245, 293], [650, 300, 592, 315, "ACLs", 621, 340]],
+      status: "Metadata request for orders requires DESCRIBE",
+      text: "<b>Find the leader.</b> Before it can send records, the producer asks which broker leads the partition of <code>orders</code>. This <code>Metadata</code> request needs <code>DESCRIBE</code> on the topic. The authorizer checks <code>super.users</code> first. Alice is a regular user, so it checks the ACLs for her principal, host, operation and topic." },
+    { on: ["client", "authz"], bad: ["authz"], arrows: [[300, 330, 190, 300, "TOPIC_AUTHORIZATION_FAILED", 20, 350, "start"]], badArrow: true,
+      status: "Metadata failed. The broker denied DESCRIBE on orders.",
+      text: "<b>Default deny.</b> No ACL grants <code>User:alice</code> access to <code>orders</code>. The producer reports <code>TopicAuthorizationException</code> before it sends a <code>Produce</code> request. Look for <code>Denied operation = DESCRIBE</code> and <code>request = Metadata</code> in the same INFO entry in <code>kafka-authorizer.log</code>." },
+    { on: ["ctrl", "meta", "clisten"], arrows: [[765, 195, 765, 210, ""]],
+      status: "New grants for the orders prefix include DESCRIBE, WRITE and CREATE.",
+      text: "<b>Grant producer access.</b> An admin uses <code>--producer</code> with <code>--topic orders --resource-pattern-type prefixed</code> for <code>User:alice</code>. This grants <code>DESCRIBE</code>, <code>WRITE</code> and <code>CREATE</code> on every topic whose name starts with <code>orders</code>. The active controller checks the admin rights and writes the ACLs to the metadata log. Each broker reads the changes and updates its authorizer." },
+    { on: ["client", "authz", "handler"], arrows: [[190, 300, 300, 315, "Produce", 245, 293], [445, 345, 445, 360, ""]],
+      status: "DESCRIBE succeeded. The leader now allows WRITE on orders.",
+      text: "<b>Write the records.</b> Alice starts the producer again. The <code>Metadata</code> request now succeeds. For a nontransactional idempotent producer, <code>WRITE</code> on any topic also suffices for <code>InitProducerId</code>. The producer sends <code>Produce</code> to the leader, which checks <code>WRITE</code> on <code>orders</code> itself. No DENY rule matches, so the leader appends the records." },
+    { on: ["client", "listener", "clisten", "ctrl"], arrows: [[190, 280, 300, 100, "CreateTopics", 20, 350, "start"], [590, 90, 650, 90, "Envelope", 620, 80]],
+      status: "Controller checks: broker principal (CLUSTER_ACTION), then User:alice (CREATE)",
+      text: "<b>Admin requests.</b> Alice asks a broker to create <code>orders-eu</code>. The broker forwards the request to the active controller in an <code>Envelope</code> request. The controller checks <code>CLUSTER_ACTION</code> for the broker and then checks whether Alice can create the topic. Her prefix grant covers <code>orders-eu</code>." }
+  ];
+
+  function arrow(a, bad) {
+    el(dyn, "line", { x1: a[0], y1: a[1], x2: a[2], y2: a[3], stroke: bad ? "#b3261e" : "#1d6b85", "stroke-width": 3, "marker-end": bad ? "url(#arrowbad)" : "url(#arrow)" });
+    if (a[4]) {
+      el(dyn, "text", { x: a[5], y: a[6], "text-anchor": a[7] || "middle", "class": bad ? "t small bad" : "t small" }, a[4]);
+    }
+  }
+  var compact = window.matchMedia("(max-width: 700px)");
+  // On a phone show only the exchange that the caption describes.
+  var exchanges = [
+    ["Alice", "Listener CLIENT", "Connect", "SASL_SSL on port 9092"],
+    ["Broker", "Alice", "Certificate", "TLS verifies localhost"],
+    ["Broker", "Alice", "Certificate", "TLS rejects 127.0.0.1"],
+    ["Alice", "Broker", "SCRAM", "Principal User:alice"],
+    ["Alice", "Broker", "Metadata", "Check DESCRIBE on orders"],
+    ["Broker", "Alice", "Metadata error", "DESCRIBE denied on orders"],
+    ["Controller", "Metadata log", "Add ACLs", "Grant DESCRIBE, WRITE and CREATE"],
+    ["Alice", "Leader", "Produce", "WRITE allowed on orders"],
+    ["Broker", "Controller", "Envelope", "Check broker, then Alice"]
+  ];
+  function drawCompact(exchange, bad) {
+    [0, 1].forEach(function (side) {
+      var x = side ? 236 : 8;
+      var reject = bad && (i === 2 ? side === 1 : side === 0);
+      el(dyn, "rect", { x: x, y: 24, width: 112, height: 58, rx: 6,
+        fill: reject ? "#f9dedc" : "#cfe3ea", stroke: reject ? "#b3261e" : "#1d6b85", "stroke-width": 2 });
+      el(dyn, "text", { x: x + 56, y: 58, "text-anchor": "middle", "class": "t bold" }, exchange[side]);
+    });
+    arrow([120, 56, 234, 56, exchange[2], 178, 45], bad);
+    el(dyn, "text", { x: 178, y: 116, "text-anchor": "middle", "class": bad ? "t bad" : "t on" }, exchange[3]);
+  }
+  function draw(s) {
+    while (dyn.firstChild) dyn.removeChild(dyn.firstChild);
+    document.getElementById("svgTitle").textContent = s.status;
+    document.getElementById("diagram").setAttribute("viewBox", compact.matches ? "0 0 356 140" : "0 0 900 540");
+    st.style.display = compact.matches ? "none" : "";
+    if (compact.matches) {
+      drawCompact(exchanges[i], !!s.bad);
+      return;
+    }
+    order.forEach(function (id) {
+      var isBad = s.bad && s.bad.indexOf(id) >= 0, isOn = s.on.indexOf(id) >= 0;
+      rects[id].setAttribute("fill", isBad ? "#f9dedc" : (isOn ? "#cfe3ea" : "#f5f6f7"));
+      rects[id].setAttribute("stroke", isBad ? "#b3261e" : (isOn ? "#1d6b85" : "#c3c7cd"));
+      rects[id].setAttribute("stroke-width", isOn || isBad ? 3 : 1.5);
+    });
+    s.arrows.forEach(function (a) { arrow(a, s.badArrow); });
+    el(dyn, "line", { x1: 20, y1: 465, x2: 880, y2: 465, stroke: "#dadde1", "stroke-width": 1 });
+    var bad = !!(s.bad && s.bad.length);
+    el(dyn, "text", { x: 20, y: 500, "class": bad ? "t bad" : "t on" }, s.status);
+  }
+
+  var i = 0;
+  var back = document.getElementById("back"), next = document.getElementById("next");
+  var cap = document.getElementById("caption"), count = document.getElementById("count");
+  compact.addEventListener("change", function () { draw(steps[i]); });
+  function show() {
+    draw(steps[i]);
+    cap.innerHTML = steps[i].text;
+    count.textContent = "Step " + (i + 1) + " of " + steps.length;
+    back.disabled = i === 0;
+    next.disabled = i === steps.length - 1;
+  }
+  back.addEventListener("click", function () { if (i > 0) { i--; show(); } });
+  next.addEventListener("click", function () { if (i < steps.length - 1) { i++; show(); } });
+  document.addEventListener("keydown", function (e) {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.target.closest && e.target.closest("input, textarea, select, [contenteditable]")) return;
+    if (e.key === "ArrowRight") { e.preventDefault(); next.click(); }
+    if (e.key === "ArrowLeft") { e.preventDefault(); back.click(); }
+  });
+  show();
+})();
+</script>
+</body>
+</html>

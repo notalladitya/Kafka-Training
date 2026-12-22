@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MirrorMaker 2 offset translation and failover</title>
+<link rel="icon" href="../favicon.svg">
+<script>
+  // Follow the theme that the reader chose on the course site, if any.
+  try { var t = localStorage.getItem("theme"); if (t === "dark" || t === "light") document.documentElement.setAttribute("data-theme", t); } catch (e) {}
+</script>
+<style>
+  :root { --bg:#ffffff; --fg:#1c1e21; --muted:#525860; --card:#f5f6f7; --border:#dadde1; --accent:#1d6b85; --accent-fg:#ffffff; --link:#1d6b85; --focus:#1d6b85; --btn2:#ebedf0; --btn2fg:#1c1e21; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg:#1b1b1d; --fg:#e3e3e3; --muted:#b4b8be; --card:#242526; --border:#444950; --accent:#5cc0dc; --accent-fg:#1b1b1d; --link:#5cc0dc; --focus:#5cc0dc; --btn2:#303846; --btn2fg:#e3e3e3; }
+  }
+  :root[data-theme="dark"] { --bg:#1b1b1d; --fg:#e3e3e3; --muted:#b4b8be; --card:#242526; --border:#444950; --accent:#5cc0dc; --accent-fg:#1b1b1d; --link:#5cc0dc; --focus:#5cc0dc; --btn2:#303846; --btn2fg:#e3e3e3; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width:960px; margin:0 auto; padding:16px; overflow-wrap:break-word; }
+  #caption code, li code, p code { overflow-wrap:anywhere; }
+  .back-link { display:inline-block; font-size:0.875rem; margin:4px 0 8px; }
+  h1 { font-size:1.5rem; margin:0.2em 0 0.4em; }
+  h2 { font-size:1.15rem; margin:1.4em 0 0.4em; }
+  p, li { max-width:72ch; }
+  .muted { color:var(--muted); font-size:0.9rem; }
+  svg { box-sizing:border-box; width:100%; height:auto; display:block; border:1px solid var(--border); border-radius:8px; }
+  .controls { display:flex; gap:8px; align-items:center; margin:12px 0 4px; flex-wrap:wrap; }
+  button { border:0; border-radius:6px; padding:8px 18px; font:600 1rem system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; cursor:pointer; }
+  #next { background:var(--accent); color:var(--accent-fg); }
+  #back { background:var(--btn2); color:var(--btn2fg); }
+  button:disabled { opacity:0.45; cursor:default; }
+  .keys { margin-left:auto; }
+  :focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+  #caption { background:var(--card); border:1px solid var(--border); border-left:3px solid var(--accent); border-radius:6px; padding:12px 14px; min-height:7.5em; }
+  table { border-collapse:collapse; margin:8px 0; font-size:0.95rem; display:block; overflow-x:auto; max-width:100%; }
+  th, td { border:1px solid var(--border); padding:4px 10px; text-align:left; }
+  th { background:var(--card); }
+  @media (max-width:480px) { table { font-size:0.85rem; } th, td { padding:4px 6px; } td code { word-break:break-all; } }
+  code { font-family: ui-monospace, Consolas, monospace; font-size:0.92em; }
+  a { color:var(--link); }
+  /* SVG: the SVG keeps its white background in both themes. */
+  .t { font:14px system-ui, sans-serif; fill:#1c1e21; }
+  .t.bold { font-weight:700; }
+  .t.on { fill:#1d6b85; font-weight:700; }
+  #summary { margin:10px 0; font-size:0.95rem; }
+  #summary div { display:flex; flex-wrap:wrap; gap:2px 10px; margin:4px 0; }
+  #summary strong { min-width:100px; }
+  #pairs { display:flex; gap:4px 14px; flex-wrap:wrap; }
+  #pairs b { color:var(--accent); text-decoration:underline; }
+  .legend { display:flex; flex-wrap:wrap; gap:6px 16px; font-size:0.875rem; margin:8px 0; }
+  .legend span::before { display:inline-block; content:""; width:12px; height:12px; margin-right:5px; vertical-align:-1px; border:1px solid var(--edge); background:var(--sample); border-radius:2px; }
+  @media (max-width:600px) { #summary div { display:block; } #summary strong { display:block; } }
+</style>
+</head>
+<body>
+<main>
+  <a class="back-link" href="../k5-6">Back to the course</a>
+  <h1>MirrorMaker 2: offset translation and failover</h1>
+  <p class="muted">Sources: the Apache Kafka 4.4 docs, <a href="https://kafka.apache.org/44/operations/geo-replication-cross-cluster-data-mirroring/">Geo-Replication</a> and <a href="https://kafka.apache.org/44/configuration/mirrormaker-configs/">MirrorMaker Configs</a>, and the Kafka 4.4.0 source: <a href="https://github.com/apache/kafka/blob/4.4.0/connect/mirror/src/main/java/org/apache/kafka/connect/mirror/OffsetSyncWriter.java"><code>OffsetSyncWriter.java</code></a>, <a href="https://github.com/apache/kafka/blob/4.4.0/connect/mirror/src/main/java/org/apache/kafka/connect/mirror/OffsetSyncStore.java"><code>OffsetSyncStore.java</code></a>, <a href="https://github.com/apache/kafka/blob/4.4.0/connect/mirror/src/main/java/org/apache/kafka/connect/mirror/MirrorSourceConnector.java"><code>MirrorSourceConnector.java</code></a> and <a href="https://github.com/apache/kafka/blob/4.4.0/connect/mirror/src/main/java/org/apache/kafka/connect/mirror/MirrorCheckpointTask.java"><code>MirrorCheckpointTask.java</code></a>. Checked on 2026-12-22.</p>
+
+  <p>MirrorMaker 2 (MM2) copies <code>orders</code> from cluster A to <code>A.orders</code> on cluster B. Follow partition 0. Each box marks an offset, and each vertical line connects a record to its copy. A thick line marks an <b>offset sync</b>, a pair of offsets that MM2 uses for translation.</p>
+  <p>This example uses <code>offset.lag.max=3</code> instead of the default 100. Select <b>Next</b> to follow the group <code>billing</code>.</p>
+
+  <svg id="diagram" viewBox="0 0 900 600" role="img" aria-labelledby="svgTitle">
+    <title id="svgTitle">A source partition on cluster A, its copy on cluster B, the offset syncs, the checkpoint and the consumer group offsets on both clusters</title>
+    <rect x="0" y="0" width="900" height="600" fill="#ffffff"/>
+    <g id="dyn"></g>
+  </svg>
+
+  <div class="legend">
+    <span style="--sample:#cfe3ea;--edge:#1d6b85">Copied</span>
+    <span style="--sample:#fde3c4;--edge:#b26a00">Awaiting copy</span>
+    <span style="--sample:#e4e6eb;--edge:#6b7280">M = transaction marker</span>
+    <span style="--sample:#d9ead3;--edge:#38761d">Local write on B</span>
+  </div>
+  <div id="summary">
+    <div><strong>Offset syncs</strong><span id="pairs"></span></div>
+    <div><strong>Checkpoint</strong><span id="checkpoint"></span></div>
+    <div><strong>Result</strong><span id="result"></span></div>
+  </div>
+  <div class="controls">
+    <button id="back" type="button">Back</button>
+    <button id="next" type="button">Next</button>
+    <span class="muted" id="count"></span>
+    <span class="muted keys">You can also use the left and right arrow keys.</span>
+  </div>
+  <div id="caption" aria-live="polite"></div>
+
+  <h2>The rules in the diagram</h2>
+  <ul>
+    <li>The source task queues a sync for the first record, after a source gap or when target offsets go backwards. The next threshold equals the previous sync’s target offset plus one plus <code>offset.lag.max</code>. Here, 0 + 1 + 3 = 4. At commit, the task can also send the latest delayed pair.</li>
+    <li>The checkpoint task checks group offsets every <code>emit.checkpoints.interval.seconds</code>. It uses the newest retained sync at or below the group offset for that partition. If none exists, MM2 skips the checkpoint. An equal offset translates exactly. For a larger offset, MM2 adds one to the sync’s target offset. This can replay records.</li>
+    <li>With <code>sync.group.offsets.enabled=true</code>, MM2 can commit the translated offset for an absent or idle group on the target. It skips a target offset that it finds at or ahead of the translation.</li>
+    <li>Replication is asynchronous. Data lag can leave records missing on B. An old group offset can make consumers repeat work.</li>
+  </ul>
+  <table>
+    <tr><th>Setting</th><th>Connector</th><th>Default in Kafka 4.4</th></tr>
+    <tr><td><code>offset.lag.max</code></td><td>source</td><td>100</td></tr>
+    <tr><td><code>emit.checkpoints.interval.seconds</code></td><td>checkpoint</td><td>60</td></tr>
+    <tr><td><code>sync.group.offsets.enabled</code></td><td>checkpoint</td><td><code>false</code></td></tr>
+    <tr><td><code>sync.group.offsets.interval.seconds</code></td><td>checkpoint</td><td>60</td></tr>
+    <tr><td><code>offset-syncs.topic.location</code></td><td>source and checkpoint</td><td><code>source</code></td></tr>
+  </table>
+  <p class="muted">Not shown: the exact rule that <code>OffsetSyncStore</code> uses to thin out old syncs (it keeps more syncs near the end of the partition), MM2 restarts that write records twice, and <code>IdentityReplicationPolicy</code>, which keeps the name <code>orders</code> on cluster B.</p>
+</main>
+
+<script>
+(function () {
+  // src: number of source offsets shown (starting at 100).
+  // tgt: number of target offsets. syncs: number of shown syncs. gA/gB: group offsets. ckpt: checkpoint text.
+  var SYNCS = [[100, 0], [104, 4], [106, 5], [110, 9], [111, 10]];
+  var steps = [
+    { src:12, tgt:0, syncs:0, gA:null, gB:null, ckpt:"", local:0, down:false,
+      text:"<b>Start.</b> On cluster A, partition 0 of <code>orders</code> holds offsets 100 to 111. Retention already deleted the older segments. Offset 105 holds a transaction commit marker (M). Kafka hides this control record from applications. Cluster B has no copy yet." },
+    { src:12, tgt:11, syncs:0, gA:null, gB:null, ckpt:"", local:0, down:false,
+      text:"<b>Replication.</b> The <code>MirrorSourceConnector</code> copies each record, in order, to the same partition of <code>A.orders</code> on cluster B. The target partition starts at offset 0, and MM2 does not copy the marker. Thus source offset 106 lands at target offset 5. The offsets differ on the two clusters." },
+    { src:12, tgt:11, syncs:5, gA:null, gB:null, ckpt:"", local:0, down:false,
+      text:"<b>Offset syncs.</b> The source task writes syncs to <code>mm2-offset-syncs.B.internal</code> on cluster A. It writes 100&rarr;0 for the first record and 104&rarr;4 when the target is 3 past the last sync plus one. It writes 106&rarr;5 because of the gap at the marker, and 110&rarr;9. The task sends 111&rarr;10 at its next commit. The checkpoint task thins out old syncs in memory. In this example, it drops 104&rarr;4 and keeps the other four." },
+    { src:12, tgt:11, syncs:5, gA:108, gB:null, ckpt:"", local:0, down:false,
+      text:"<b>A consumer on cluster A.</b> The group <code>billing</code> processed the records up to offset 107. It commits offset 108 on cluster A: the next record that it will read. The group does not exist on cluster B yet." },
+    { src:12, tgt:11, syncs:5, gA:108, gB:null, hi:2, ckpt:"billing, A.orders-0: upstream 108 \u2192 downstream 6", local:0, down:false, res:"Translated 108 \u2192 6. The exact target offset is 7.",
+      text:"<b>Checkpoint.</b> The <code>MirrorCheckpointConnector</code> reads offset 108. The newest retained sync at or below 108 is 106&rarr;5. The offset exceeds 106, so MM2 calculates 5 + 1 = 6. Offset 108 actually maps to 7. MM2 cannot tell how many intervening records reached B. It writes the checkpoint to <code>A.checkpoints.internal</code> on cluster B." },
+    { src:12, tgt:11, syncs:5, gA:108, gB:6, hi:2, ckpt:"billing, A.orders-0: upstream 108 \u2192 downstream 6", local:0, down:false, res:"Group on B starts at target 6 = source 107: one record twice.",
+      text:"<b>Group offset sync.</b> With <code>sync.group.offsets.enabled=true</code>, MM2 commits offset 6 for <code>billing</code> on cluster B. The group has no active members or previous offset on B. Without this setting, a failover tool reads the checkpoint, for example with <code>RemoteClusterUtils.translateOffsets()</code>." },
+    { src:14, tgt:11, syncs:5, gA:110, gB:6, ckpt:"billing, A.orders-0: upstream 108 \u2192 downstream 6", local:0, down:false, res:"Not on B: 112, 113. A failover now re-reads 107, 108, 109.",
+      text:"<b>Lag.</b> Producers write offsets 112 and 113 to cluster A, and MM2 has not copied them yet. The group on cluster A commits 110, but the next checkpoint has not run. Cluster B still holds offset 6 for the group. The data lag puts two records at risk. The stale group offset means three records would replay." },
+    { src:14, tgt:11, syncs:5, gA:110, gB:6, ckpt:"billing, A.orders-0: upstream 108 \u2192 downstream 6", local:2, down:true, res:"Re-read: 107, 108, 109. Lost unless A returns: 112, 113.",
+      text:"<b>Failover.</b> Cluster A fails. Consumers in group <code>billing</code> start on cluster B, read <code>A.orders</code>, and begin at offset 6. They process source records 107, 108 and 109 a second time. Records 112 and 113 are not on cluster B. Producers now write to the local topic <code>orders</code> on cluster B, so consumers also subscribe to it." },
+    { src:14, tgt:11, syncs:5, gA:null, gB:11, ckpt:"Last A → B checkpoint: 108 → 6", local:2, down:false, res:"B’s local orders → B.orders on A. No reverse sync for A.orders.",
+      text:"<b>Failback.</b> The group commits 11 after reading through offset 10 on <code>A.orders</code>. A returns with 112 and 113. With matching syncs, the reverse flow B &rarr; A translates offsets for B’s local <code>orders</code> to <code>B.orders</code> on A. Cycle detection skips <code>A.orders</code>, so MM2 cannot translate 11 back to the original topic. Check completed record IDs before choosing where to resume on A. In this example, resume at 112 if you confirmed processing through 111." }
+  ];
+
+  var NS = "http://www.w3.org/2000/svg";
+  var dyn = document.getElementById("dyn");
+  var diagram = document.getElementById("diagram");
+
+  function el(name, attrs, text) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (text !== undefined) e.textContent = text;
+    dyn.appendChild(e);
+    return e;
+  }
+  // Source index i holds offset 100 + i. Index 5 (offset 105) is the marker.
+  function targetOf(i) { return i < 5 ? i : (i === 5 ? null : i - 1); }
+  function draw(s) {
+    dyn.replaceChildren();
+    // Wrap the two partitions together so each pair stays vertically aligned.
+    var width = diagram.clientWidth;
+    if (!width) return; // The page is not laid out yet; the resize event draws it later.
+    var narrow = width < 720;
+    var columns = narrow ? 7 : 14;
+    var left = narrow ? 32 : 40;
+    var pitch = (width - left - 8) / columns;
+    var band = narrow ? 160 : 192;
+    var height = (14 / columns) * band + 66;
+    diagram.setAttribute("viewBox", "0 0 " + width + " " + height);
+    diagram.querySelector("rect").setAttribute("width", width);
+    diagram.querySelector("rect").setAttribute("height", height);
+
+    function label(x, y, value, style, anchor) {
+      el("text", {x:x, y:y, "class":"t " + (style || ""), "text-anchor":anchor || "start"}, value);
+    }
+    function cell(x, y, value, kind) {
+      var palette = {
+        copy:["#cfe3ea","#1d6b85"], pending:["#fde3c4","#b26a00"],
+        marker:["#e4e6eb","#6b7280"], local:["#d9ead3","#38761d"],
+        empty:["white","#adb4bc"]
+      }[kind];
+      el("rect", {x:x+2, y:y, width:pitch-5, height:32, rx:4, fill:palette[0], stroke:palette[1],
+        "stroke-width":kind === "empty" ? 1 : 2});
+      if (kind !== "empty") label(x+pitch/2, y+21, value, "", "middle");
+    }
+    function pointer(x, y, direction, name, offset) {
+      var mid = x + pitch/2;
+      var pos = Math.max(74, Math.min(width-74, mid));
+      el("path", {d:"M"+mid+" "+y+" l-6 "+(direction*9)+" h12 Z",fill:"#1d6b85"});
+      label(pos, y + (direction < 0 ? -14 : 25), "billing on " + name + ": " + offset, "on", "middle");
+    }
+    label(10, 21, s.down ? "A offline" : "A / orders", "bold");
+    label(width-10, 21, "B / A.orders", "bold", "end");
+    for (var j = 0; j < 14; j++) {
+      var col = j % columns;
+      var x = left + col * pitch;
+      var top = 58 + Math.floor(j / columns) * band;
+      var bottom = top + band - 96;
+      if (col === 0) {
+        label(10, top+21, "A", "bold");
+        label(10, bottom+21, "B", "bold");
+      }
+      var target = targetOf(j);
+      var copied = target !== null && target < s.tgt;
+      if (copied) {
+        var sync = SYNCS.findIndex(function (pair) { return pair[0] === 100 + j; });
+        var active = sync >= 0 && sync < s.syncs;
+        var mid = x + pitch/2;
+        el("line", {x1:mid, x2:mid, y1:top+32, y2:bottom,
+          stroke:active ? (sync === s.hi ? "#b3261e" : "#1d6b85") : "#78828a",
+          "stroke-width":active ? 4 : 1, "stroke-dasharray":active ? "none" : "3 4"});
+      }
+      cell(x, top, j === 5 ? "M" : 100+j, j >= s.src ? "empty" : j === 5 ? "marker" : copied ? "copy" : "pending");
+      if (target !== null) cell(x, bottom, target, copied ? "copy" : "empty");
+      if (s.gA === 100+j) pointer(x, top-3, -1, "A", s.gA);
+      if (s.gB !== null && s.gB === target) pointer(x, bottom+35, 1, "B", s.gB);
+    }
+    if (s.local) {
+      label(10, height-14, "B / orders (local)", "bold");
+      for (var n = 0; n < s.local; n++) cell(width-(s.local-n)*pitch-8, height-36, n, "local");
+    }
+    var pairs = document.getElementById("pairs");
+    pairs.textContent = s.syncs ? "" : "None yet";
+    SYNCS.slice(0, s.syncs).forEach(function (pair, index) {
+      var item = document.createElement(index === s.hi ? "b" : "span");
+      item.textContent = pair.join(" → ");
+      pairs.appendChild(item);
+    });
+    document.getElementById("checkpoint").textContent = s.ckpt || "None yet";
+    document.getElementById("result").textContent = s.res || "No translation yet.";
+  }
+
+  var i = 0;
+  var back = document.getElementById("back"), next = document.getElementById("next");
+  var cap = document.getElementById("caption"), count = document.getElementById("count");
+  function show() {
+    draw(steps[i]);
+    cap.innerHTML = steps[i].text;
+    count.textContent = "Step " + (i + 1) + " of " + steps.length;
+    back.disabled = i === 0;
+    next.disabled = i === steps.length - 1;
+  }
+  back.addEventListener("click", function () { if (i > 0) { i--; show(); } });
+  next.addEventListener("click", function () { if (i < steps.length - 1) { i++; show(); } });
+  document.addEventListener("keydown", function (e) {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.target.closest && e.target.closest("input, textarea, select, [contenteditable]")) return;
+    if (e.key === "ArrowRight") { e.preventDefault(); next.click(); }
+    if (e.key === "ArrowLeft") { e.preventDefault(); back.click(); }
+  });
+  window.addEventListener("resize", function () { draw(steps[i]); });
+  show();
+})();
+</script>
+</body>
+</html>
