@@ -1,0 +1,1142 @@
+{
+  "id": "k6",
+  "title": "Phase 6: Interview and case studies",
+  "topics": [
+    {
+      "id": "k6.1",
+      "title": "Design questions that use Kafka",
+      "before": [
+        "k2.4",
+        "k3.2",
+        "k4.2",
+        "k5.2"
+      ],
+      "plain": "A Kafka design question is like planning the conveyor belts of a warehouse. You decide which belts you need, what label sorts each parcel and how many lanes each belt has. You also plan what happens when a lane stops.",
+      "subtopics": [
+        {
+          "id": "k6.1.sub.method",
+          "label": "Interview method and estimates",
+          "details": "Use the same steps for every design question. Spend most of the time on the decisions that the numbers force.\n\n1. **Requirements.** Ask what the system must do. Then ask for numbers: peak events per second, event size, number of readers and the delay that users accept.\n2. **Estimates.** Peak rate times average size gives the write rate in MB/s. For a first disk estimate, multiply the average stored rate by retention time and replication factor. Count one read per group that reads the full stream.\n3. **Topics and keys.** Name each topic, its key, its partition count and its retention (see the next subtopic).\n4. **Delivery guarantee.** Choose at-most-once, at-least-once or exactly-once for each flow (K2.4, K2.2).\n5. **Failure modes.** Say what happens when a broker, a consumer or a downstream store fails.\n6. **Scaling and monitoring.** Say how you add capacity (K5.2) and which signals you watch, for example consumer lag (K5.5).\n\nExample: 50,000 events per second at 1 KB each is about 50 MB/s. At that constant rate, seven days with three replicas need about 90 TB before compression."
+        },
+        {
+          "id": "k6.1.sub.topics-keys",
+          "label": "Topics, keys and partition counts",
+          "details": "A **topic** holds one stream of related events. Put event types in one topic when a consumer needs them in one order, for example all events of one order. Split streams that different teams own or that have very different rates. Use time retention for replay, compaction for the latest state per key and tiered storage for long histories (K3.3).\n\nThe **key** names the entity whose events must stay in order: an order ID, a user ID or a table primary key. With the default Java partitioner and a fixed partition count, identical key bytes select the same partition (K1.1, K2.1). Use a null key when order does not matter, so that the producer spreads the load.\n\nFor the **partition count**, divide the target rate by the measured write rate of one partition. Repeat with the processing rate of one consumer. Round the larger result up and allow for growth. Adding partitions can redirect future writes for a key, but old records stay in place (K5.2). A **hot key**, such as a celebrity account, can overload one partition. If order permits, vary a suffix across records for that key to spread the load (salting)."
+        },
+        {
+          "id": "k6.1.sub.feed",
+          "label": "Activity feed",
+          "details": "An activity feed shows each user the recent posts of the accounts that the user follows. Assume users accept a few seconds of delay for new posts and expect fast reads.\n\n- **Fan-out on write (push).** A worker reads each new post and adds the post ID to the stored feed of each follower. Reads are fast. An account with millions of followers makes one post into millions of writes.\n- **Fan-out on read (pull).** The feed service collects recent posts of the followed accounts at read time. Writes are cheap, but each read makes many requests.\n- **Hybrid.** Push for most accounts and pull for accounts above a follower threshold. Merge both lists at read time.\n\nKafka holds the post events, keyed by author ID, as a durable buffer for the fan-out workers. Workers in a consumer group can replay retained posts to rebuild feed caches after a bug. Split a large fan-out into chunks of followers. One huge task can exceed `max.poll.interval.ms` (default 5 minutes) and start a rebalance (K2.3). Keep user state, such as privacy settings, in a compacted topic keyed by user ID (K3.3). Make feed writes idempotent: adding the same post ID twice leaves one entry."
+        },
+        {
+          "id": "k6.1.sub.order",
+          "label": "Order pipeline",
+          "details": "An order pipeline moves each order through steps such as payment, stock reservation and shipping. Correctness matters more than latency.\n\n- **Key by order ID.** Use one topic and a consistent key format. Kafka preserves append order within a partition. Check order versions when several services write events.\n- **Outbox.** The order service writes the order and its event in one database transaction. A relay or Debezium publishes the event (K4.2). This avoids the dual write.\n- **Idempotency.** With idempotence, brokers suppress duplicates from producer retries (K2.2). Consumers must still detect duplicate business events by ID (K2.4).\n- **Saga.** A saga is a series of local transactions with actions to undo earlier steps if a later step fails. For example, release the stock if payment fails. In **choreography**, each service reacts to the events of the others. In **orchestration**, one coordinator sends commands and tracks the state.\n- **Retries and DLQ.** For a temporary failure, wait before you retry. Move a record that keeps failing to a dead-letter topic (DLQ) with error headers (K2.4). A retry topic can break the order per key, so pause the later events of that order.\n- **Exactly-once.** For exactly-once processing within Kafka, commit input offsets and outputs in one transaction (K2.2). Downstream consumers must use `read_committed`. Calls to payment providers or email services need their own idempotency keys."
+        },
+        {
+          "id": "k6.1.sub.logs",
+          "label": "Log and metrics pipeline",
+          "details": "Consider a high write rate from many sources to a few sinks. Decide which logs you can afford to lose and how long each sink can stay offline.\n\n- **Flow.** Agents such as Filebeat send logs to Kafka. Processors parse and enrich the records. Kafka Connect sink connectors or Logstash write to a search store and to object storage (K4.1).\n- **Why Kafka.** It absorbs bursts, keeps data while a sink is down, and lets several consumers read the same data.\n- **Keys.** A producer can spread records with null keys across partitions. Key by host or service only when a consumer needs that order.\n- **acks.** The Java producer defaults to `acks=all`. With `acks=1`, a leader failure can lose acknowledged logs, and the producer cannot use idempotence. For audit logs, use three replicas, `acks=all` and `min.insync.replicas=2` (K5.1).\n- **Compression and batching.** Text logs compress well with `zstd` or `lz4`. Since Kafka 4.0, the Java producer defaults to `linger.ms=5` (5 ms), which helps batches fill (K5.4).\n- **Retention.** Keep hours or days on the brokers. Use tiered storage or an archive sink for longer history (K3.3).\n\nFor metrics, aggregate per time window in a stream processor before storage (K4.3, K4.4). If you only need a buffer for Logstash, Elastic recommends its persistent queue."
+        },
+        {
+          "id": "k6.1.sub.cdc-search",
+          "label": "CDC to a search index or cache",
+          "details": "The database stays the source of truth. A search index or a cache is a **derived view** that the pipeline can rebuild.\n\n- **Capture.** By default, the Debezium PostgreSQL connector sends changes to one topic per table. For tables with a primary key, it uses that key (K4.2). Some teams emit events from the application instead, often with only the changed entity ID.\n- **Upserts.** The sink uses the record key as the document ID, so a repeated event writes the same document again. Configure the sink to delete the document on a delete event or a tombstone (a record with a null value).\n- **Order by key.** Keep the key and partition count stable so changes for a row reach one partition. Process each partition in order. Give each change a strictly increasing version per document. Elasticsearch accepts `version_type=external` writes only if the document has no stored version or the new version is higher.\n- **Denormalization.** A search document often joins several tables. A stream processor can join the change streams, or the indexer can read the current state through an API.\n- **Reindexing.** Fill a new index from a snapshot and apply changes since the snapshot. After validation, switch the read alias (a stable name for the index).\n- **Cache.** Delete the cache entry on each change. A repeated delete does no harm.\n\nMonitor consumer lag in records (K5.5). Also measure the time from a database change until a search returns it."
+        },
+        {
+          "id": "k6.1.sub.follow-ups",
+          "label": "Follow-up questions",
+          "details": "Interviewers often ask the same follow-up questions after the first design.\n\n- **Back-pressure.** Consumers pull records, so a slow consumer can fall behind. Allow time for the outage and for consumers to catch up before retention removes records. The Java producer buffer defaults to 32 MiB (`buffer.memory`). When it fills, `send()` can block for up to 60 seconds by default (`max.block.ms`). Quotas limit noisy clients (K5.3).\n- **Schema evolution.** Use a schema registry and a compatibility mode, and follow the upgrade order (K3.2).\n- **Multi-region.** Run a cluster per region and copy topics with MirrorMaker 2, or use a stretched cluster (K5.6). State the target data loss (RPO) and recovery time (RTO).\n- **Cost.** Disk cost grows with write rate, retention and replication factor. In the cloud, traffic between zones also costs money. Estimate savings from local replica reads (K2.3) and compression. Include remote storage and retrieval fees.\n- **Hot partitions and lag spikes.** See K5.2 and K5.5."
+        },
+        {
+          "id": "k6.1.sub.anti-patterns",
+          "label": "Anti-patterns",
+          "details": "Explain when Kafka adds work or fails to meet a requirement.\n\n- **Kafka as the database of record without a plan.** By default, Kafka can delete closed log segments after seven days. Kafka brokers do not offer secondary indexes on record values or ad hoc queries over them. It can work as a store when you set retention or compaction on purpose and build query views from it.\n- **Request/response over Kafka.** Reply topics, correlation IDs and timeouts add latency and code. Use HTTP or gRPC when the caller waits for an answer. Use Kafka for the work that can happen later.\n- **Too many tiny topics.** One topic for each user or customer adds partitions, files and metadata (K5.2). Use one topic with a key instead.\n- **Large payloads.** The broker limits each record batch to about 1 MiB by default (`message.max.bytes`). It checks the compressed size if you use compression. Store the file in object storage and send a reference (the claim check pattern).\n- **Kafka for a small job queue.** Consider a database table or a managed queue. If you already run Kafka, consider share groups (K2.6)."
+        }
+      ],
+      "links": {
+        "basic": [
+          {
+            "id": "k6.1.link.hellointerview-kafka",
+            "title": "Kafka Deep Dive for System Design Interviews",
+            "url": "https://www.hellointerview.com/learn/system-design/deep-dives/kafka",
+            "source": "Hello Interview (Evan King)",
+            "type": "article",
+            "date": "2024-06-12, updated 2026-02-15",
+            "visual": "diagram",
+            "about": "An interview guide with diagrams and a video walkthrough. It covers keys, hot partitions, retries, dead-letter topics, durability, retention and large payloads. It does not give a sizing benchmark. Its console examples use the old `--property` option.",
+            "covers": [
+              "Interview method and estimates",
+              "Topics, keys and partition counts",
+              "Follow-up questions",
+              "Anti-patterns"
+            ]
+          },
+          {
+            "id": "k6.1.link.bytebytego-framework",
+            "title": "A Framework For System Design Interviews",
+            "url": "https://bytebytego.com/courses/system-design-interview/a-framework-for-system-design-interviews",
+            "source": "ByteByteGo (System Design Interview, Volume 1)",
+            "type": "book",
+            "date": "checked 2026-12-22",
+            "visual": "diagram",
+            "about": "A free book chapter with a four-step interview method: scope, high-level design, deep dive and wrap-up. It gives time budgets and lists what to ask. It does not cover Kafka.",
+            "covers": [
+              "Interview method and estimates"
+            ]
+          },
+          {
+            "id": "k6.1.link.bytebytego-news-feed",
+            "title": "Design A News Feed System",
+            "url": "https://bytebytego.com/courses/system-design-interview/design-a-news-feed-system",
+            "source": "ByteByteGo (System Design Interview, Volume 1)",
+            "type": "book",
+            "date": "checked 2026-12-22",
+            "visual": "diagram",
+            "about": "A free book chapter with diagrams of the publish flow and the feed-building flow. It compares fan-out on write and fan-out on read, and it puts a message queue in front of fan-out workers. It does not name Kafka or discuss keys and partitions.",
+            "covers": [
+              "Activity feed"
+            ]
+          },
+          {
+            "id": "k6.1.link.microservices-saga",
+            "title": "Pattern: Saga",
+            "url": "https://microservices.io/patterns/data/saga.html",
+            "source": "microservices.io (Chris Richardson)",
+            "type": "article",
+            "date": "checked 2026-12-22",
+            "visual": "diagram",
+            "about": "Explains a saga as local transactions with compensating transactions, with diagrams of choreography and orchestration for an order. It lists the lack of isolation as a drawback. It is not specific to Kafka.",
+            "covers": [
+              "Order pipeline"
+            ]
+          }
+        ],
+        "moderate": [
+          {
+            "id": "k6.1.link.bytebytego-estimation",
+            "title": "Back-of-the-envelope Estimation",
+            "url": "https://bytebytego.com/courses/system-design-interview/back-of-the-envelope-estimation",
+            "source": "ByteByteGo (System Design Interview, Volume 1)",
+            "type": "book",
+            "date": "checked 2026-12-22",
+            "visual": "",
+            "about": "A free chapter on rough estimates: powers of two, latency numbers and a worked QPS and storage example. It does not estimate Kafka partitions or retention.",
+            "covers": [
+              "Interview method and estimates"
+            ]
+          },
+          {
+            "id": "k6.1.link.hellointerview-fb-news-feed",
+            "title": "Design Facebook's News Feed",
+            "url": "https://www.hellointerview.com/learn/system-design/problem-breakdowns/fb-news-feed",
+            "source": "Hello Interview (Stefan Mai)",
+            "type": "article",
+            "date": "2024-07-22",
+            "visual": "diagram",
+            "about": "A worked design with diagrams. It starts with fan-out on read and adds workers and a hybrid feed for popular accounts. Its queue example uses Amazon SQS. It does not show Kafka partitioning.",
+            "covers": [
+              "Activity feed",
+              "Interview method and estimates"
+            ]
+          },
+          {
+            "id": "k6.1.link.confluent-single-vs-multiple-streams",
+            "title": "Dimension 3: Modeling as Single vs. Multiple Event Streams",
+            "url": "https://developer.confluent.io/courses/event-design/single-vs-multiple-event-streams/",
+            "source": "Confluent Developer (Designing Events and Event Streams, Adam Bellemare)",
+            "type": "video",
+            "date": "checked 2026-12-22",
+            "visual": "video",
+            "about": "An 8-minute lesson with a transcript. It explains when to put several event types in one stream to keep their order, and when to split them. It does not cover partition counts.",
+            "covers": [
+              "Topics, keys and partition counts"
+            ]
+          },
+          {
+            "id": "k6.1.link.confluent-fact-vs-delta",
+            "title": "Dimension 1: Fact vs. Delta Event Types",
+            "url": "https://developer.confluent.io/courses/event-design/fact-vs-delta-events/",
+            "source": "Confluent Developer (Designing Events and Event Streams, Adam Bellemare)",
+            "type": "video",
+            "date": "checked 2026-12-22",
+            "visual": "video",
+            "about": "A 17-minute lesson with a transcript. It compares full state, changes and combinations of both through a shopping cart example. It explains how events transfer state to other services. It does not cover search indexes.",
+            "covers": [
+              "CDC to a search index or cache"
+            ]
+          },
+          {
+            "id": "k6.1.link.kleppmann-event-types-topic",
+            "title": "Should You Put Several Event Types in the Same Kafka Topic?",
+            "url": "https://www.confluent.io/blog/put-several-event-types-kafka-topic/",
+            "source": "Confluent blog (Martin Kleppmann)",
+            "type": "article",
+            "date": "2018-01-18",
+            "visual": "",
+            "about": "Gives rules for one topic or several: order needs, ownership, rates and the number of topics per consumer. It explains the subject name strategies for several schemas in one topic. It predates newer registry features.",
+            "covers": [
+              "Topics, keys and partition counts",
+              "Anti-patterns",
+              "Follow-up questions"
+            ]
+          },
+          {
+            "id": "k6.1.link.confluent-event-collaboration",
+            "title": "Event Collaboration",
+            "url": "https://developer.confluent.io/patterns/compositional-patterns/event-collaboration/",
+            "source": "Confluent Developer (Event Streaming Patterns)",
+            "type": "article",
+            "date": "checked 2026-12-22",
+            "visual": "diagram",
+            "about": "A short pattern page with a diagram. Services take steps of one workflow by reacting to the events of other services (choreography). It mentions correlation IDs to track one order. It has no code for compensation.",
+            "covers": [
+              "Order pipeline"
+            ]
+          },
+          {
+            "id": "k6.1.link.confluent-claim-check",
+            "title": "Claim Check",
+            "url": "https://developer.confluent.io/patterns/event-processing/claim-check/",
+            "source": "Confluent Developer (Event Streaming Patterns)",
+            "type": "article",
+            "date": "checked 2026-12-22",
+            "visual": "diagram",
+            "about": "A diagram and Java code show how to send a reference to a large object. The page explains why the object needs its own expiry policy. It does not give a cleanup procedure.",
+            "covers": [
+              "Anti-patterns"
+            ]
+          },
+          {
+            "id": "k6.1.link.logstash-deploying-scaling",
+            "title": "Deploying and scaling Logstash",
+            "url": "https://www.elastic.co/docs/reference/logstash/deploying-scaling-logstash",
+            "source": "Elastic docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "diagram",
+            "about": "Diagrams show how Beats, Logstash and Elasticsearch work together. Elastic recommends persistent queues for simple buffering and shows how Logstash can read from Kafka. It does not cover Kafka sizing.",
+            "covers": [
+              "Log and metrics pipeline"
+            ]
+          },
+          {
+            "id": "k6.1.link.kreps-store-data",
+            "title": "It's Okay To Store Data In Kafka",
+            "url": "https://www.confluent.io/blog/okay-store-data-apache-kafka/",
+            "source": "Confluent blog (Jay Kreps)",
+            "type": "article",
+            "date": "2017-09-15",
+            "visual": "",
+            "about": "Explains when Kafka can hold data for a long time: event sourcing, caches fed from compacted topics and CDC reloads from offset zero. It argues for the idea and says little about the costs or the missing query features.",
+            "covers": [
+              "Anti-patterns",
+              "CDC to a search index or cache"
+            ]
+          },
+          {
+            "id": "k6.1.link.waehner-request-response",
+            "title": "When to use Request-Response with Apache Kafka?",
+            "url": "https://www.kai-waehner.de/blog/2022/06/03/apache-kafka-request-response-vs-cqrs-event-sourcing/",
+            "source": "Kai Waehner (blog)",
+            "type": "article",
+            "date": "2022-06-03",
+            "visual": "diagram",
+            "about": "Compares HTTP calls with event streaming. The author explains when to avoid Kafka request and reply topics and shows a Spring example. The post does not benchmark the alternatives.",
+            "covers": [
+              "Anti-patterns"
+            ]
+          },
+          {
+            "id": "k6.1.link.fowler-event-driven",
+            "title": "What do you mean by “Event-Driven”?",
+            "url": "https://martinfowler.com/articles/201701-event-driven.html",
+            "source": "martinfowler.com (Martin Fowler)",
+            "type": "article",
+            "date": "2017-02-07",
+            "visual": "",
+            "about": "Separates event notification, event-carried state transfer, event sourcing and CQRS. It warns about hidden flows and about an event used as a disguised command. It is not specific to Kafka.",
+            "covers": [
+              "Anti-patterns",
+              "Order pipeline"
+            ]
+          },
+          {
+            "id": "k6.1.link.confluent-geo-replication",
+            "title": "Geo Replication",
+            "url": "https://developer.confluent.io/patterns/compositional-patterns/geo-replication/",
+            "source": "Confluent Developer (Event Streaming Patterns)",
+            "type": "article",
+            "date": "checked 2026-12-22",
+            "visual": "diagram",
+            "about": "A diagram shows how to copy streams between sites. The page compares Cluster Linking with replication through Kafka Connect, including MirrorMaker 2. It gives no failover procedure (see K5.6).",
+            "covers": [
+              "Follow-up questions"
+            ]
+          }
+        ],
+        "expert": [
+          {
+            "id": "k6.1.link.kleppmann-olep",
+            "title": "Online Event Processing: Achieving consistency where distributed transactions have failed",
+            "url": "https://martin.kleppmann.com/papers/olep-acm-queue.pdf",
+            "source": "ACM Queue (Kleppmann, Beresford, Svingen), author PDF",
+            "type": "article",
+            "date": "January-February 2019 issue",
+            "visual": "diagram",
+            "about": "A free paper with diagrams. It shows why writes to a database and a search index drift apart, and how partitioned logs keep them consistent. A payments example uses a single writer per account and duplicate suppression by event ID. It does not give Kafka settings.",
+            "covers": [
+              "Order pipeline",
+              "CDC to a search index or cache"
+            ]
+          },
+          {
+            "id": "k6.1.link.stopford-microservices-ecosystem",
+            "title": "Building a Microservices Ecosystem with Kafka Streams and KSQL",
+            "url": "https://www.confluent.io/blog/building-a-microservices-ecosystem-with-kafka-streams-and-ksql/",
+            "source": "Confluent blog (Ben Stopford)",
+            "type": "article",
+            "date": "2017-11-09",
+            "visual": "diagram",
+            "about": "A diagram shows how an order service keeps control of order updates while other services check stock and fraud in parallel. The article shows a join with customer data. It uses the older KSQL syntax and does not cover current deployment options (K4.4).",
+            "covers": [
+              "Order pipeline"
+            ]
+          },
+          {
+            "id": "k6.1.link.kleppmann-inside-out",
+            "title": "Turning the database inside-out with Apache Samza",
+            "url": "https://www.confluent.io/blog/turning-the-database-inside-out-with-apache-samza/",
+            "source": "Confluent blog (Martin Kleppmann), Strange Loop 2014 talk",
+            "type": "talk",
+            "date": "2015-03-01",
+            "visual": "video",
+            "about": "The talk video and an illustrated transcript. It treats caches, indexes and materialized views as views derived from a log of changes. It uses Samza, not current Kafka tools, and gives no sizing.",
+            "covers": [
+              "CDC to a search index or cache"
+            ]
+          },
+          {
+            "id": "k6.1.link.elastic-external-version",
+            "title": "Create or update a document in an index",
+            "url": "https://www.elastic.co/docs/api/elasticsearch/operation/operation-index",
+            "source": "Elastic docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "The versioning section shows how to reject stale writes with a version from another database. It does not explain how long a delete protects against replay.",
+            "covers": [
+              "CDC to a search index or cache"
+            ]
+          },
+          {
+            "id": "k6.1.link.elastic-delete-version",
+            "title": "Delete a document",
+            "url": "https://www.elastic.co/docs/api/elasticsearch/operation/operation-delete",
+            "source": "Elastic docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "The versioning section explains how `index.gc_deletes` limits the time Elasticsearch remembers a deleted version. It does not describe Kafka replay.",
+            "covers": [
+              "CDC to a search index or cache"
+            ]
+          },
+          {
+            "id": "k6.1.link.elastic-aliases",
+            "title": "Aliases",
+            "url": "https://www.elastic.co/docs/manage-data/data-store/aliases",
+            "source": "Elastic docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "The multiple actions example moves an alias between two data streams in one atomic request. The same API works for indexes. The page does not explain how to catch up with changes during a rebuild.",
+            "covers": [
+              "CDC to a search index or cache"
+            ]
+          }
+        ],
+        "more": [
+          {
+            "id": "k6.1.link.waehner-when-not-kafka",
+            "title": "When NOT to use Apache Kafka?",
+            "url": "https://www.kai-waehner.de/blog/2022/01/04/when-not-to-use-apache-kafka/",
+            "source": "Kai Waehner (blog)",
+            "type": "article",
+            "date": "2022-01-04",
+            "visual": "diagram",
+            "about": "Discusses direct connections from large fleets of mobile clients, hard real-time control and large files. It does not give a sizing method for a Kafka cluster.",
+            "covers": [
+              "Anti-patterns"
+            ]
+          },
+          {
+            "id": "k6.1.link.hellointerview-delivery",
+            "title": "System Design Delivery Framework",
+            "url": "https://www.hellointerview.com/learn/system-design/in-a-hurry/delivery",
+            "source": "Hello Interview",
+            "type": "article",
+            "date": "2024-07-07",
+            "visual": "diagram",
+            "about": "A free step-by-step interview structure with time budgets: requirements, entities, API, high-level design and deep dives. It suggests doing estimates only when they change the design. It does not cover Kafka.",
+            "covers": [
+              "Interview method and estimates"
+            ]
+          },
+          {
+            "id": "k6.1.link.confluent-correlation-identifier",
+            "title": "Correlation Identifier",
+            "url": "https://developer.confluent.io/patterns/event/correlation-identifier/",
+            "source": "Confluent Developer (Event Streaming Patterns)",
+            "type": "article",
+            "date": "checked 2026-12-22",
+            "visual": "diagram",
+            "about": "Shows how to put a request ID in a record header and copy it into the reply. It illustrates the extra work of matching requests to replies over Kafka. It does not cover timeouts.",
+            "covers": [
+              "Anti-patterns"
+            ]
+          }
+        ],
+        "notRecommended": [
+          {
+            "id": "k6.1.link.bytebytego-volume2-chapters",
+            "title": "ByteByteGo | Technical Interview Prep",
+            "url": "https://bytebytego.com/login?redirect=%2Fcourses%2Fsystem-design-interview%2Fad-click-event-aggregation&reload=true",
+            "source": "ByteByteGo",
+            "type": "book",
+            "date": "checked 2026-12-22",
+            "visual": "",
+            "about": "The link for the Ad Click Event Aggregation chapter opens the login page. It shows no design without an account.",
+            "covers": [
+              "background"
+            ],
+            "reason": "ByteByteGo asks you to sign in before you can read this Volume 2 chapter."
+          },
+          {
+            "id": "k6.1.link.hellointerview-cdc",
+            "title": "Change Data Capture in System Design Interviews",
+            "url": "https://www.hellointerview.com/learn/system-design/deep-dives/change-data-capture",
+            "source": "Hello Interview",
+            "type": "article",
+            "date": "2026-08-17, updated 2026-10-21",
+            "visual": "",
+            "about": "The free introduction explains why a search index needs database changes. It does not show how to configure a Kafka sink.",
+            "covers": [
+              "CDC to a search index or cache"
+            ],
+            "reason": "Hello Interview requires Premium access to read the full guide."
+          },
+          {
+            "id": "k6.1.link.elastic-just-enough-kafka-2016",
+            "title": "Just Enough Kafka for the Elastic Stack, Part 1",
+            "url": "https://www.elastic.co/blog/just-enough-kafka-for-the-elastic-stack-part1",
+            "source": "Elastic blog",
+            "type": "article",
+            "date": "2016-05-12",
+            "visual": "diagram",
+            "about": "Explains the shipper and indexer pattern with Kafka in front of Logstash.",
+            "covers": [
+              "Log and metrics pipeline"
+            ],
+            "reason": "Outdated: it targets Kafka 0.8, configures ZooKeeper and says Filebeat cannot write to Kafka. Use the current Logstash deployment docs instead."
+          }
+        ]
+      },
+      "blogs": [
+        {
+          "id": "k6.1.blog.doordash-search-indexing",
+          "title": "Building Faster Indexing with Apache Kafka and Elasticsearch",
+          "url": "https://careersatdoordash.com/blog/open-source-search-indexing/",
+          "company": "DoorDash",
+          "source": "DoorDash Engineering blog",
+          "date": "2021-07-14",
+          "problem": "The legacy indexing system for stores and items was slow and unreliable. A reindex of all changes could take up to a week. DoorDash often received complaints that store details in the index did not match the source of truth. People had to fix them by hand.",
+          "change": "DoorDash built a new indexing platform on Kafka, Flink and Elasticsearch. The application sends change events that carry only the changed entity IDs, so two application instances cannot send conflicting values. A Flink assembler deduplicates IDs in a time window and reads the current state through REST APIs. A sink writes to Elasticsearch with one consumer group per index. A bootstrap job streams all IDs from the data warehouse to rebuild an index.",
+          "result": "The time to backfill the whole store catalog fell from one week to 6.5 hours. The time to backfill all items fell from two weeks to 6.5 hours. The time to reindex existing stores and items fell from one week to 2 hours. The post gives these results for the platform as a whole.",
+          "covers": [
+            "CDC to a search index or cache"
+          ]
+        },
+        {
+          "id": "k6.1.blog.datadog-cdc-search",
+          "title": "Replication redefined: How we built a low-latency, multi-tenant data replication platform",
+          "url": "https://www.datadoghq.com/blog/engineering/cdc-replication-search/",
+          "company": "Datadog",
+          "source": "Datadog Engineering blog",
+          "date": "2025-11-04",
+          "problem": "A shared PostgreSQL database served product pages. For one organization, the Metrics Summary page joined 82,000 active metrics with 817,000 metric configurations on each query. The p90 page latency approached 7 seconds.",
+          "change": "Datadog moved search queries to a separate search platform. Debezium captured PostgreSQL changes into Kafka, and sink connectors wrote them to the search platform. The pipeline denormalized the rows into documents during replication. A schema registry with backward compatibility checked schema changes.",
+          "result": "Page load times fell by up to 97%, from about 30 seconds to about 1 second. Replication lag stayed around 500 ms. The post credits these numbers to the replicated and enriched search pipeline.",
+          "covers": [
+            "CDC to a search index or cache",
+            "Follow-up questions"
+          ]
+        }
+      ],
+      "choose": {
+        "when": [
+          {
+            "text": "Several independent consumers need the same events, for example search, analytics and notifications.",
+            "why": "The log keeps the events, and each consumer group reads at its own pace without extra copies from the producer."
+          },
+          {
+            "text": "The write rate is high or bursty, and a downstream store can be slow or down for a while.",
+            "why": "Kafka can hold the backlog while the store recovers. Allow enough disk and retention time for consumers to catch up."
+          },
+          {
+            "text": "Events for one entity must stay in order at a scale that one queue cannot handle.",
+            "why": "With stable key routing, each partition preserves append order. Different partitions can have leaders on different brokers."
+          },
+          {
+            "text": "You must rebuild derived views, such as caches or search indexes, after a bug or a schema change.",
+            "why": "Replay retained events for history. To rebuild current state, use a compacted topic with complete values for each key."
+          },
+          {
+            "text": "You connect databases and other systems with CDC and connectors.",
+            "why": "Kafka Connect and Debezium give tested source and sink connectors with stored offsets (K4.1, K4.2)."
+          }
+        ],
+        "avoid": [
+          {
+            "text": "The caller must wait for an answer, for example a price check during checkout.",
+            "why": "A direct call gives the answer and the error at once. Reply topics add latency, timeouts and correlation code."
+          },
+          {
+            "text": "The volume is small and one service consumes the work.",
+            "why": "A database table or a managed queue has fewer parts to run and to monitor."
+          },
+          {
+            "text": "Workers need a queue that supports message priorities or a delay before first delivery.",
+            "why": "The Kafka 4.4 documentation describes neither feature, also not for share groups (K2.6). RabbitMQ supports message priorities. Amazon SQS standard queues support individual message timers of up to 15 minutes."
+          },
+          {
+            "text": "Only one consumer needs the changes of one table, and the database offers a change feed.",
+            "why": "A built-in change feed with one reader can be simpler than a Kafka cluster and a connector."
+          },
+          {
+            "text": "A long business workflow needs timers, human steps and a visible state for each instance.",
+            "why": "A workflow engine stores the state and the timers. With choreography over Kafka, you must build that tracking yourself."
+          }
+        ],
+        "alternatives": [
+          {
+            "option": "**Kafka with consumer groups**",
+            "chooseWhen": "Many readers, high rates, replay, order per key or stream processing.",
+            "avoidWhen": "The volume is small, or the caller needs an immediate answer."
+          },
+          {
+            "option": "**Task queue** (RabbitMQ or Amazon SQS)",
+            "chooseWhen": "Workers share tasks and acknowledge each message. Choose a queue with the scheduling features you need.",
+            "avoidWhen": "Several independent readers need to replay the same history."
+          },
+          {
+            "option": "**Kafka share groups**",
+            "chooseWhen": "Workers already use Kafka and need individual acknowledgements or more active workers than partitions.",
+            "avoidWhen": "Workers must finish records in partition order. Several workers can process the same partition concurrently."
+          },
+          {
+            "option": "**Database change feed** (Debezium, a built-in database stream)",
+            "chooseWhen": "Other stores must follow the changes of a database without dual writes.",
+            "avoidWhen": "Other teams would then depend on your internal table schema. Publish domain events through an outbox instead."
+          },
+          {
+            "option": "**Direct calls** (HTTP, gRPC)",
+            "chooseWhen": "The caller needs the result now, and the call chain is short.",
+            "avoidWhen": "A slow or failed callee must not block the caller, or many services need the same fact."
+          },
+          {
+            "option": "**Workflow engine** (Temporal, AWS Step Functions)",
+            "chooseWhen": "A long multi-step process needs timers, retries and a visible state for each instance.",
+            "avoidWhen": "You only move a high volume of independent events between systems."
+          }
+        ]
+      },
+      "concerns": [],
+      "questions": [
+        {
+          "id": "k6.1.q.method",
+          "q": "How do you start a system design question that may use Kafka?",
+          "a": "- Ask for the functional needs, then for numbers: peak events per second, event size, readers and the accepted delay.\n- Compute peak MB/s. Estimate disk from average stored MB/s, retention in seconds and replica count.\n- Decide where Kafka fits and where a direct call or a database is better.\n- Name each topic with its key, partition count and retention.\n- State the delivery guarantee, the failure modes, and how you scale and monitor."
+        },
+        {
+          "id": "k6.1.q.orders-key",
+          "q": "How do you choose the key and the partition count for an `orders` topic?",
+          "a": "Key the records by order ID. With stable routing, each order stays in one partition, which preserves append order. To preserve order across purchases by one customer, consider a customer ID and check for hot keys. Divide the peak rate by the measured rates of one partition and one consumer separately. Round the larger result up and allow for growth (K5.2). Each partition can serve one active consumer in a regular consumer group at a time."
+        },
+        {
+          "id": "k6.1.q.feed-fanout",
+          "q": "Compare fan-out on write and fan-out on read for a feed. Where does Kafka fit?",
+          "a": "Fan-out on write copies each new post ID into every follower's feed, so reads are fast and writes are expensive. Fan-out on read builds the feed when the user asks for it, so writes are cheap and reads are slow. One hybrid design pushes posts for most accounts and pulls posts for accounts with many followers. Kafka carries the post events to a group of fan-out workers and buffers bursts. It also lets you replay retained posts to rebuild feeds after a bug."
+        },
+        {
+          "id": "k6.1.q.retry-order",
+          "q": "What goes wrong if a payment worker sends a failed `ChargeOrder` command to a retry topic and processes `CancelOrder` next?",
+          "a": "The worker can cancel the order and later charge it when it retries the earlier command. Each partition still preserves append order, but the worker now reads two topics independently. Hold later commands for that order until the retry finishes, or reject stale commands with a state and version check. Reuse the payment request ID on each retry so the provider can detect duplicates."
+        },
+        {
+          "id": "k6.1.q.log-settings",
+          "q": "You design a log pipeline for 1 GB/s of logs. How do you balance throughput, cost and durability?",
+          "a": "- With `acks=1`, the producer can get a faster reply but loses idempotence. A leader failure can lose acknowledged writes. Keep `acks=all` for audit logs.\n- Larger batches and `zstd` or `lz4` compression can save bandwidth and disk space. Measure CPU use and latency.\n- Null keys let the producer distribute records across partitions. You lose per-host ordering.\n- Short local retention with tiered storage saves broker disk space. Remote reads can take longer.\n- Two replicas save disk compared with three, but a broker outage can leave only one available copy."
+        },
+        {
+          "id": "k6.1.q.cdc-add-partitions",
+          "q": "What goes wrong if you add partitions to a CDC topic that feeds a search index?",
+          "a": "Adding partitions can redirect new records for a key. An old update can wait in the original partition while the sink processes a newer change from another partition. For updates, use a strictly increasing source version per document with `version_type=external`. Elasticsearch remembers a deleted version for only a limited time (`index.gc_deletes`). A late update can then recreate the document. To guard against long replays, keep a versioned marker for each deletion and exclude those markers from searches."
+        },
+        {
+          "id": "k6.1.q.reindex",
+          "q": "How do you rebuild a search index with a new mapping without downtime?",
+          "a": "1. Keep the read alias on the old index. Create an empty index with the new mapping.\n2. Take a consistent snapshot with a matching change position. Retain all changes after that position.\n3. Load the snapshot first. Then apply later changes, including deletes, in order per document.\n4. Keep both indexes up to date. Check that the new index has applied changes through a known position. Compare counts and sample searches for the same source state.\n5. Remove the old alias target and add the new one in one atomic request. Verify the result and keep the old index available for rollback."
+        },
+        {
+          "id": "k6.1.q.system-of-record",
+          "q": "When can Kafka serve as the system of record? What can go wrong with the default settings?",
+          "a": "Use Kafka when the event log or the latest state per key is authoritative. For full history, use `cleanup.policy=delete`, `retention.ms=-1` and `retention.bytes=-1`, and plan for disk growth. The default seven-day retention can remove the events you need for a rebuild. Compaction can keep the latest state per key but discard earlier events. Build separate views for queries and check that new readers can decode old records."
+        }
+      ],
+      "explainers": [],
+      "practice": [
+        {
+          "id": "k6.1.pr.feed-topic-plan",
+          "task": "Design an activity feed for 20 million daily users. Assume peaks of 5,000 posts, 2,000 follow changes and 500 settings updates per second. Each record takes 1,000 bytes. Each partition can handle 2,000 records per second. One consumer can handle 1,000 records per second.\n\nFor each topic, list the key, minimum partition count, retention, cleanup policy and consumers. Assume even traffic across partitions. Explain how you handle authors with millions of followers.",
+          "check": "Before growth, the minimum counts are 5 for posts, 2 for follows and 1 for settings. Divide each peak by 1,000 and round up. Explain which events need order and choose a matching key. For settings, use the user ID and compact full values. For popular authors, consider merging posts at read time."
+        },
+        {
+          "id": "k6.1.pr.keyed-orders",
+          "task": "Use a running `apache/kafka:4.4.0` container. Find its name with `docker ps`. In `docker exec -it kafka bash`, replace `kafka` with that name. Run these commands in the container shell. Each run creates a new topic.\n\n```bash\ncd /opt/kafka\ntopic=k61-orders-$RANDOM-$RANDOM\nbin/kafka-topics.sh --bootstrap-server localhost:9092 --create --topic \"$topic\" --partitions 6 --replication-factor 1\nprintf '%s\\n' order-1:created order-2:created order-1:paid order-1:shipped order-2:paid | bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic \"$topic\" --reader-property parse.key=true --reader-property key.separator=:\nbin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic \"$topic\" --from-beginning --max-messages 5 --timeout-ms 30000 --formatter-property print.key=true --formatter-property print.partition=true --formatter-property print.offset=true\n```",
+          "check": "The consumer prints five records and exits. Expect `order-1` on partition 4 at offsets 0, 1 and 2 with `created`, `paid` and `shipped`. Expect `order-2` on partition 3 at offsets 0 and 1 with `created` and `paid`. Ignore the order across partitions."
+        },
+        {
+          "id": "k6.1.pr.log-sizing",
+          "task": "Assume 200,000 lines per second, 1,000 bytes each, 4:1 compression, three days of retention and three replicas. Use decimal units and ignore overhead. Compute the compressed rate before replication and the total broker disk space. Then assume tiered storage with one day on brokers. Estimate broker disk space and remote data volume before any replication by the storage provider.",
+          "check": "Compression gives 50 MB/s, or 4.32 TB per day. Without tiering, three days on three replicas need 38.88 TB. With tiering, one day on three replicas needs 12.96 TB locally. Three days of completed segments total about 12.96 TB remotely. Allow extra capacity for indexes, active segments and delays in cleanup."
+        },
+        {
+          "id": "k6.1.pr.reindex-runbook",
+          "task": "Write a runbook to change the mapping of a search index that a CDC pipeline feeds. Users must keep searching during the change. Name each step, the tool, and the check before the next step.",
+          "check": "The runbook pairs a consistent snapshot with a change position. It loads the snapshot and then applies later changes in order, including deletes. It checks progress, counts and sample searches against the same source state. It switches the alias atomically and gives a rollback step."
+        },
+        {
+          "id": "k6.1.pr.mock-interview",
+          "task": "Set a 40-minute timer. Design an order pipeline aloud or on paper, with payment, stock and shipping services. Then compare your notes with the six steps of the method subtopic.",
+          "check": "Your notes contain all six steps. Give rate and disk estimates, a key and partition count per topic, and a delivery guarantee per flow. Explain how you recover from a crash between a database write and publication of its event."
+        }
+      ]
+    },
+    {
+      "id": "k6.2",
+      "title": "Failure stories: what went wrong and why",
+      "before": [
+        "k5.1",
+        "k5.5"
+      ],
+      "plain": "A Kafka post-mortem is like an accident report. It explains what went wrong, who felt the impact and what the team changed. Ask which step could have stopped the failure in your own cluster.",
+      "subtopics": [
+        {
+          "id": "k6.2.sub.read-postmortem",
+          "label": "Reading a post-mortem",
+          "details": "A **post-mortem** is a written review of an incident. Start with the impact and the timeline. Find the trigger, the conditions that made the failure worse, the recovery steps and the follow-up actions. Separate what the team observed from what it suspects.\n\nHoneycomb identified a change in its Kafka producer library as a trigger for the US outage on 2026-11-25. More traffic per service instance, competition for locks and time spent on garbage collection made recovery harder. Honeycomb stopped incoming traffic for 10 minutes so that the service could recover.\n\nIn an interview, name one change that could break the chain of failures. Check which bugs and defaults still apply to Kafka 4.4 before you recommend a fix."
+        },
+        {
+          "id": "k6.2.sub.data-loss",
+          "label": "Data loss",
+          "details": "**Jepsen (2013).** Kyle Kingsbury tested replication ahead of the Kafka 0.8 release. He cut the leader off from its followers, so the ISR (in-sync replicas, K1.2) shrank to the leader alone. The leader kept acknowledging writes until he cut its connection to ZooKeeper. Kafka then elected a follower that lacked recent writes. The test lost 520 of 987 acknowledged writes.\n\n**Datadog.** An unclean election lets a replica that may lack committed records take over. Kafka allowed this by default before 0.11. Datadog recovered missing records after such an election because it also wrote to a second cluster.\n\n**Wikimedia (2015).** During an upgrade, the team changed `acks` from `-1` (all) to `1` to reduce producer errors. Later it restarted a leader with no in-sync follower for some partitions and lost an unknown amount of data. **Lesson.** For three replicas, use `acks=all` and `min.insync.replicas=2` to prevent acknowledgements from a lone leader. Keep `unclean.leader.election.enable=false`, the default in Kafka 4.4 (K5.1)."
+        },
+        {
+          "id": "k6.2.sub.zone-failure",
+          "label": "Zone failures and leaderless partitions",
+          "details": "On 2025-12-05, Honeycomb tested the loss of one availability zone in its EU production region. Replacement brokers started in the two surviving zones. During cleanup, engineers accidentally removed older brokers before the replacements caught up. Some partitions lost every in-sync copy and had no leader.\n\nAn unclean election risked rolling offsets back. Honeycomb reported complete data loss on one partition, about 2.5% of the cluster. Disk usage kept rising, and the team stopped ingestion with 5.07% of disk space free. Disabling tiered storage freed space. Later, operations such as deleting topics timed out, and the team moved to a new cluster.\n\n**Lesson.** In Honeycomb’s three-broker test example, the drill and cleanup together removed only two brokers. In a larger cluster, the same procedure could remove all three copies of a partition. Check which replicas will survive each step, even when Kafka spreads replicas across zones (K5.1, K5.5)."
+        },
+        {
+          "id": "k6.2.sub.stuck-consumers",
+          "label": "Stuck or slow consumers",
+          "details": "**Poison pill (10x Banking, 2021).** A poison pill is a record that a consumer repeatedly fails to process. At 10x, a consumer could not deserialize one record, and lag grew on its partition. The team sent unreadable records to an error topic and raised an alert. It also tested consumers on a separate topic with malformed records.\n\n**Missed heartbeats (Wikimedia, 2018).** A slow regular expression held Python’s global interpreter lock, so the heartbeat thread could not run. Each consumer left the group, and the next owner hit the same problem. Processing fell about 36 hours behind.\n\n**Stuck after a rebalance (Cloudflare, 2023).** A consumer could wait indefinitely for records from a partition it no longer owned. Cloudflare checked whether committed offsets advanced when a backlog existed. The first check triggered repeated restarts because it still tracked partitions that other consumers now owned. **Lesson.** Check lag and progress only for current assignments (K2.4, K2.5, K5.5)."
+        },
+        {
+          "id": "k6.2.sub.offsets",
+          "label": "Offsets and reprocessing",
+          "details": "**Offset expiry (Datadog).** Before Kafka 2.0, the default for `offsets.retention.minutes` was one day. On quiet topics, Datadog went a day without a commit and lost the group’s offsets. With `auto.offset.reset=earliest`, consumers read old records again. Datadog raised retention to seven days, the default since 2.0.\n\nSince Kafka 2.1, a classic group that stays active and subscribed to a topic keeps its offsets there (KIP-211). If the group empties, the retention period starts then. If an active group drops a topic, Kafka measures retention for its partitions from the last commit (K2.4).\n\n**Offset resets (Honeycomb).** Honeycomb’s query engine, Retriever, stores offsets to check which events it has processed. After the 2025 incident, it rejected unexpected offsets to protect existing data. Engineers changed Retriever so it could reset its checkpoints for a new cluster. **Lesson.** An offset identifies a position within one topic partition. Plan how to restart safely when a new cluster reuses those numbers (K5.6)."
+        },
+        {
+          "id": "k6.2.sub.disks-retention",
+          "label": "Disks, retention and replay",
+          "details": "**Disk full (Inngest, 2025-10-16).** A Kafka cluster for trace data filled its disks. Requests accumulated, and the Event API ran out of file descriptors. Some requests timed out. The broker containers could not start on full volumes, so the team deleted some disks. Inngest tightened the size limit for retention alongside the time limit.\n\n**Replay (PostHog, 2026-02-19).** A database bug deleted log data in S3 in the US region. Kafka held three days of records, so PostHog could restore recent logs but lost older data. Allow enough time to detect the problem and replay the data before Kafka deletes it.\n\n**Longer retention (Datadog).** A quiet topic followed a seven-day segment cycle even though `retention.ms` was 36 hours. Kafka deletes whole segments, so newer records can keep older ones on disk. In Kafka 4.4, retention can itself trigger a new segment. **Lesson.** Check actual disk usage as well as retention settings (K3.3, K5.2)."
+        },
+        {
+          "id": "k6.2.sub.upgrades-clients",
+          "label": "Upgrades and client bugs",
+          "details": "**Upgrade bug (Wikimedia, 2015).** Kafka 0.8.2.1 used a version of snappy-java that compressed messages individually (KAFKA-2189). The data on disk grew to about four times its previous size, and replicas fell out of the ISR. Kafka 0.8.2.2 included the fix.\n\n**Old clients (Wikimedia, 2019).** A Spark job read with a 0.8 client. The brokers used extra memory to convert messages to the old format, ran out of heap space and disrupted writes. Before upgrading brokers to Kafka 4.0, upgrade Java clients to at least 2.1.\n\n**Client and broker bugs (Honeycomb, 2026-11-25).** When a batch failed after request creation, the franz-go client could send `records=null` for a partition. The broker sent no reply, so the connection stalled until the client timed out. The reporter reproduced this on Kafka 4.4.0 (KAFKA-21676). **Lesson.** Test upgrades under realistic load and check both client and broker logs (K5.5)."
+        },
+        {
+          "id": "k6.2.sub.cross-cluster",
+          "label": "Replication across clusters",
+          "details": "**Size limits (Wikimedia, 2017).** The team raised the maximum message size on the main clusters. MirrorMaker and the analytics cluster kept the old limits. MirrorMaker crashed, and EventStreams stopped sending events for about a day. No alert flagged the drop in traffic.\n\n**Group metadata (Wikimedia, 2023).** With 15 MirrorMaker processes, one broker logged `RecordTooLargeException` while writing group metadata. The team suspected a bug in its old Kafka version. Mirroring from the affected cluster stopped for almost 12 hours. The team cut the number of processes to nine, which ran reliably, and did not raise the size limit.\n\n**Rebalances (Uber, 2016).** Some MirrorMaker rebalances paused replication for about 5 to 10 minutes. Uber switched to uReplicator. Kafka 4.0 removed MirrorMaker 1. MirrorMaker 2 runs on Kafka Connect, and its source tasks call `assign()` directly (K5.6). **Lesson.** Check the mirror’s limits and monitor the rate at which records reach the target."
+        },
+        {
+          "id": "k6.2.sub.transactions",
+          "label": "Transaction anomalies",
+          "details": "A **hanging transaction** can occur when a partition still has an open transaction that the coordinator no longer tracks. The last stable offset (LSO) cannot advance past it. This blocks later records for `read_committed` consumers and limits compaction on that partition. KAFKA-9144 caused such hangs. KIP-664 describes how to find and abort them.\n\n**A different failure.** In 2024, Jepsen tested Bufstream, a Kafka-compatible server. A delayed `EndTxn` request to commit an earlier transaction committed part of a later transaction. Jepsen also observed reads of aborted data and partial transactions in Kafka itself (KAFKA-17754).\n\nWith Transactions V2 (KIP-890), the producer epoch changes for each transaction. This number lets Kafka reject requests from an older transaction. By design, this blocks the delayed `EndTxn`, but KAFKA-17754 shows no repeat of the Jepsen test. Kafka 4.0 enables V2 on new clusters and at upgrade finalization for compatible producers. **Lesson.** After an abort, reset your consumer position before retrying the work. A producer abort alone does not rewind a separate consumer (KAFKA-17582, K2.2)."
+        }
+      ],
+      "links": {
+        "basic": [
+          {
+            "id": "k6.2.link.tenx-poison-pill",
+            "title": "Bulletproofing Kafka and avoiding the poison pill",
+            "url": "https://www.10xbanking.com/engineering/bulletproofing-kafka-and-avoiding-the-poison-pill",
+            "source": "10x Banking engineering blog (Steve Murkin)",
+            "type": "article",
+            "date": "2021-11-09",
+            "visual": "diagram",
+            "about": "10x traces a stalled partition to repeated deserialization failures. It shows how to use `ErrorHandlingDeserializer`, an error topic and a test topic. The examples use the older Spring Kafka handler `SeekToCurrentErrorHandler`. They omit the newer `DefaultErrorHandler`.",
+            "covers": [
+              "Stuck or slow consumers"
+            ]
+          },
+          {
+            "id": "k6.2.link.datadog-lessons",
+            "title": "Lessons learned from running Kafka at Datadog",
+            "url": "https://www.datadoghq.com/blog/kafka-at-datadog/",
+            "source": "Datadog blog (Emily Chang)",
+            "type": "article",
+            "date": "2019-06-25",
+            "visual": "",
+            "about": "Datadog explains how it recovered lost data, changed size limits and investigated offset expiry and segment retention. It includes metrics and log examples. It predates the Kafka 4.4 rules for leader elections and retention.",
+            "covers": [
+              "Data loss",
+              "Offsets and reprocessing",
+              "Disks, retention and replay"
+            ]
+          },
+          {
+            "id": "k6.2.link.wikimedia-2017-eventstreams",
+            "title": "Incidents/2017-08-29 EventStreams",
+            "url": "https://wikitech.wikimedia.org/wiki/Incidents/2017-08-29_EventStreams",
+            "source": "Wikimedia Wikitech incident report",
+            "type": "article",
+            "date": "2017-08-29",
+            "visual": "",
+            "about": "The timeline shows how inconsistent size limits stopped MirrorMaker and left EventStreams silent for about a day. No alert flagged the drop. The report omits the exact settings and producer versions.",
+            "covers": [
+              "Replication across clusters",
+              "Reading a post-mortem"
+            ]
+          },
+          {
+            "id": "k6.2.link.cloudflare-consumer-restarts",
+            "title": "Intelligent, automatic restarts for unhealthy Kafka consumers",
+            "url": "https://blog.cloudflare.com/intelligent-automatic-restarts-for-unhealthy-kafka-consumers/",
+            "source": "Cloudflare blog (Chris Shepherd, Andrea Medda)",
+            "type": "article",
+            "date": "2023-01-24",
+            "visual": "",
+            "about": "Cloudflare shows how a check for stalled offsets triggered repeated restarts after rebalances. It gives Go code for tracking current assignments with Sarama. It gives no incident count.",
+            "covers": [
+              "Stuck or slow consumers"
+            ]
+          }
+        ],
+        "moderate": [
+          {
+            "id": "k6.2.link.honeycomb-evacuation",
+            "title": "Incident Report: Exercises, Cleanups, and Evacuations",
+            "url": "https://www.honeycomb.io/blog/incident-report-exercises-cleanups-and-evacuations",
+            "source": "Honeycomb blog (Fred Hebert)",
+            "type": "article",
+            "date": "2026-02-25",
+            "visual": "diagram",
+            "about": "Honeycomb explains how cleanup after a zone test left partitions without leaders. The appendix diagrams show how broker placement mattered. The report covers offset resets, disk pressure and evacuation of a cluster that used ZooKeeper. It does not describe KRaft recovery.",
+            "covers": [
+              "Zone failures and leaderless partitions",
+              "Offsets and reprocessing",
+              "Disks, retention and replay",
+              "Reading a post-mortem"
+            ]
+          },
+          {
+            "id": "k6.2.link.honeycomb-ingest-outage",
+            "title": "Incident Report: Ingestion Outage",
+            "url": "https://www.honeycomb.io/blog/incident-report-ingestion-outage",
+            "source": "Honeycomb blog (Fred Hebert, Morgan Schryver, Liz Fong-Jones)",
+            "type": "article",
+            "date": "2026-12-07",
+            "visual": "diagram",
+            "about": "Honeycomb reports 42 minutes of severe degradation followed by 10 minutes without ingestion. Diagrams show how stalled Kafka connections, lock contention and retries amplified the failure. The report links KAFKA-21676 but does not test a broker fix.",
+            "covers": [
+              "Reading a post-mortem",
+              "Upgrades and client bugs"
+            ]
+          },
+          {
+            "id": "k6.2.link.inngest-oct-2025",
+            "title": "October 2025 incident report",
+            "url": "https://www.inngest.com/blog/2025-10-24-october-incident-report",
+            "source": "Inngest blog (Darwin Wu, Dan Farrelly)",
+            "type": "article",
+            "date": "2025-10-24",
+            "visual": "",
+            "about": "Inngest describes full Kafka disks, exhausted file descriptors and tighter retention limits. A later section covers producer retries and reduced Kafka throughput. The report gives no exact retention settings.",
+            "covers": [
+              "Disks, retention and replay"
+            ]
+          },
+          {
+            "id": "k6.2.link.posthog-logs-loss",
+            "title": "Logs data loss",
+            "url": "https://posthog.com/handbook/company/post-mortems/2026-02-20-posthog-us-logs-data-loss",
+            "source": "PostHog handbook (Abe Basu)",
+            "type": "article",
+            "date": "2026-02-20",
+            "visual": "",
+            "about": "A database bug deleted logs in S3. PostHog used three days of Kafka history to restore recent logs. The report explains the recovery window but gives no broker configuration.",
+            "covers": [
+              "Disks, retention and replay"
+            ]
+          },
+          {
+            "id": "k6.2.link.wikimedia-2015-upgrade",
+            "title": "Incidents/20150810-Kafka",
+            "url": "https://wikitech.wikimedia.org/wiki/Incidents/20150810-Kafka",
+            "source": "Wikimedia Wikitech incident report",
+            "type": "article",
+            "date": "2015-08-10",
+            "visual": "",
+            "about": "Wikimedia estimates that it lost about 20% of web requests in one interval during the upgrade to 0.8.2.1. A Snappy bug increased replication traffic. The report explains the change to `acks` but cannot quantify the later loss after a broker restart.",
+            "covers": [
+              "Upgrades and client bugs",
+              "Data loss"
+            ]
+          },
+          {
+            "id": "k6.2.link.wikimedia-2018-eventlogging",
+            "title": "Incidents/2018-07-28 eventlogging",
+            "url": "https://wikitech.wikimedia.org/wiki/Incidents/2018-07-28_eventlogging",
+            "source": "Wikimedia Wikitech incident report",
+            "type": "article",
+            "date": "2018-07-28",
+            "visual": "",
+            "about": "A slow regular expression blocked the heartbeat thread in kafka-python. The report includes debugger output and describes a processing delay of about 36 hours. It does not cover Java clients.",
+            "covers": [
+              "Stuck or slow consumers"
+            ]
+          },
+          {
+            "id": "k6.2.link.wikimedia-2019-jumbo",
+            "title": "Incidents/2019-04-02 0401KafkaJumbo",
+            "url": "https://wikitech.wikimedia.org/wiki/Incidents/2019-04-02_0401KafkaJumbo",
+            "source": "Wikimedia Wikitech incident report",
+            "type": "article",
+            "date": "2019-04-02",
+            "visual": "",
+            "about": "A Spark job with a 0.8 client forced brokers to convert messages and exhausted heap memory. The report describes two periods of data loss and how alerts helped. It predates the removal of old protocol versions in Kafka 4.0.",
+            "covers": [
+              "Upgrades and client bugs"
+            ]
+          },
+          {
+            "id": "k6.2.link.wikimedia-2023-mirrormakers",
+            "title": "Incidents/2023-09-27 Kafka-jumbo mirror-makers",
+            "url": "https://wikitech.wikimedia.org/wiki/Incidents/2023-09-27_Kafka-jumbo_mirror-makers",
+            "source": "Wikimedia Wikitech incident report",
+            "type": "article",
+            "date": "2023-09-27",
+            "visual": "",
+            "about": "MirrorMaker repeatedly crashed with 15 processes. The timeline includes a broker error about group metadata, tests with nine processes and a scorecard. The report does not prove the root cause.",
+            "covers": [
+              "Replication across clusters",
+              "Reading a post-mortem"
+            ]
+          },
+          {
+            "id": "k6.2.link.kafka-44-upgrade-notes",
+            "title": "Upgrading",
+            "url": "https://kafka.apache.org/44/getting-started/upgrade/",
+            "source": "Apache Kafka docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "Check the 4.0 notes for client compatibility, Transactions V2 and the removal of ZooKeeper and MirrorMaker 1. These notes cover version changes without walking through an incident.",
+            "covers": [
+              "Upgrades and client bugs",
+              "Replication across clusters",
+              "Transaction anomalies"
+            ]
+          }
+        ],
+        "expert": [
+          {
+            "id": "k6.2.link.jepsen-2013",
+            "title": "Jepsen: Kafka",
+            "url": "https://aphyr.com/posts/293-jepsen-kafka",
+            "source": "Aphyr (Kyle Kingsbury)",
+            "type": "article",
+            "date": "2013-09-24",
+            "visual": "diagram",
+            "about": "Jepsen lost 520 of 987 acknowledged writes with `request.required.acks=-1` in a test before the 0.8 release. Diagrams show how the ISR shrank to one member. The test predates `min.insync.replicas` and KRaft.",
+            "covers": [
+              "Data loss"
+            ]
+          },
+          {
+            "id": "k6.2.link.vanlightly-kip-966",
+            "title": "Kafka KIP-966 - Fixing the Last Replica Standing issue",
+            "url": "https://jack-vanlightly.com/blog/2023/8/17/kafka-kip-966-fixing-the-last-replica-standing-issue",
+            "source": "Jack Vanlightly blog",
+            "type": "article",
+            "date": "2023-08-17",
+            "visual": "diagram",
+            "about": "Diagrams show how a crash can erase committed data when the last ISR member loses writes that remain only in memory. The article describes the KIP-966 proposal. Check the Kafka 4.4 documentation for the rules that shipped.",
+            "covers": [
+              "Data loss"
+            ]
+          },
+          {
+            "id": "k6.2.link.jepsen-bufstream",
+            "title": "Jepsen: Bufstream 0.1.0",
+            "url": "https://jepsen.io/analyses/bufstream-0.1.0",
+            "source": "Jepsen (Kyle Kingsbury)",
+            "type": "article",
+            "date": "2024-11-12",
+            "visual": "",
+            "about": "Section 5 covers consumer positions after aborts and a delayed `EndTxn` that split a transaction. It distinguishes the Bufstream test from observations on Kafka. It predates the Kafka 4.0 rollout of Transactions V2.",
+            "covers": [
+              "Transaction anomalies"
+            ]
+          },
+          {
+            "id": "k6.2.link.jira-kafka-17754",
+            "title": "KAFKA-17754: A delayed EndTxn message can cause aborted read, lost writes, atomicity violation",
+            "url": "https://issues.apache.org/jira/browse/KAFKA-17754",
+            "source": "Apache Kafka Jira",
+            "type": "reference",
+            "date": "2024-10-09 (checked 2026-12-22)",
+            "visual": "",
+            "about": "Jepsen traces a delayed commit across transactions. In August 2026, a Kafka committer closed it as fixed and wrote that KIP-890 and its follow-ups should resolve it. Jira lists no fix version and no repeat of the test on a release with that change.",
+            "covers": [
+              "Transaction anomalies"
+            ]
+          },
+          {
+            "id": "k6.2.link.jira-kafka-21676",
+            "title": "KAFKA-21676: Broker never responds to Produce request with null records, stalling the connection (regression in 3.8.0)",
+            "url": "https://issues.apache.org/jira/browse/KAFKA-21676",
+            "source": "Apache Kafka Jira",
+            "type": "reference",
+            "date": "2026-11-26 (checked 2026-12-22)",
+            "visual": "",
+            "about": "The reporter saw partition errors on 3.7.0 and 3.7.2. Tests on 3.8.0, 3.9.0, 4.0.0, 4.1.0, 4.2.0, 4.3.0 and 4.4.0 showed a stalled connection. Jira lists `Patch Available` and no fix version. The report links a reproducer and a proposed fix.",
+            "covers": [
+              "Upgrades and client bugs"
+            ]
+          },
+          {
+            "id": "k6.2.link.kip-664",
+            "title": "KIP-664: Provide tooling to detect and abort hanging transactions",
+            "url": "https://cwiki.apache.org/confluence/spaces/KAFKA/pages/158873417/KIP-664+Provide+tooling+to+detect+and+abort+hanging+transactions",
+            "source": "Apache Kafka KIP",
+            "type": "reference",
+            "date": "current page (checked 2026-12-22)",
+            "visual": "",
+            "about": "KIP-664 explains how a hanging transaction limits reads and compaction. It describes how to inspect transaction state and recover from a missing marker. It does not cover Transactions V2.",
+            "covers": [
+              "Transaction anomalies"
+            ]
+          },
+          {
+            "id": "k6.2.link.kip-211",
+            "title": "KIP-211: Revise Expiration Semantics of Consumer Group Offsets",
+            "url": "https://cwiki.apache.org/confluence/spaces/KAFKA/pages/74683993/KIP-211+Revise+Expiration+Semantics+of+Consumer+Group+Offsets",
+            "source": "Apache Kafka KIP",
+            "type": "reference",
+            "date": "current page (checked 2026-12-22)",
+            "visual": "",
+            "about": "KIP-211 explains how Kafka could delete offsets for active consumers. It distinguishes empty groups, changes in subscriptions and manual assignment. It predates the consumer protocol in KIP-848.",
+            "covers": [
+              "Offsets and reprocessing"
+            ]
+          }
+        ],
+        "more": [
+          {
+            "id": "k6.2.link.wikimedia-2014-disk",
+            "title": "Incidents/20140608-Kafka",
+            "url": "https://wikitech.wikimedia.org/wiki/Incidents/20140608-Kafka",
+            "source": "Wikimedia Wikitech incident report",
+            "type": "article",
+            "date": "2014-06-08",
+            "visual": "",
+            "about": "A disk failure on one of two brokers left the other broker with more traffic than it could handle. The report describes capacity planning after message loss but gives no exact loss count.",
+            "covers": [
+              "Disks, retention and replay"
+            ]
+          },
+          {
+            "id": "k6.2.link.wikimedia-2016-api",
+            "title": "Incidents/20160128-MediaWiki-API",
+            "url": "https://wikitech.wikimedia.org/wiki/Incidents/20160128-MediaWiki-API",
+            "source": "Wikimedia Wikitech incident report",
+            "type": "article",
+            "date": "2016-01-28",
+            "visual": "",
+            "about": "A planned broker reboot disrupted the MediaWiki API for 25 minutes. The timeline shows application threads waiting for connections. It gives no Kafka client configuration.",
+            "covers": [
+              "Upgrades and client bugs"
+            ]
+          },
+          {
+            "id": "k6.2.link.honeycomb-maintenance-2026",
+            "title": "Honeycomb Incident Report: Kafka Maintenance on May 4 and 7, 2026",
+            "url": "https://www.honeycomb.io/blog/honeycomb-incident-report-kafka-maintenance-on-may-4-7-2026",
+            "source": "Honeycomb blog (Fred Hebert)",
+            "type": "article",
+            "date": "2026-06-19",
+            "visual": "",
+            "about": "Honeycomb explains how it communicated a planned migration. Delays before users could query recent data reached 25 minutes in the EU and roughly 90 minutes in the US. The report does not describe the broker configuration.",
+            "covers": [
+              "background"
+            ]
+          },
+          {
+            "id": "k6.2.link.honeycomb-kafka-migration",
+            "title": "Transforming How We Run Kafka at Honeycomb",
+            "url": "https://www.honeycomb.io/blog/transforming-how-we-run-kafka-honeycomb",
+            "source": "Honeycomb blog (Josh Parsons)",
+            "type": "article",
+            "date": "2026-07-15",
+            "visual": "",
+            "about": "Honeycomb moved from Confluent Platform and ZooKeeper to Kafka 4.1.1 with KRaft. The report explains why MirrorMaker 2 offset translation did not suit Retriever. Migration times fell from four to five hours to two to three hours. The author gives no separate comparison for production.",
+            "covers": [
+              "Offsets and reprocessing",
+              "Replication across clusters"
+            ]
+          },
+          {
+            "id": "k6.2.link.elr-44",
+            "title": "Eligible Leader Replicas",
+            "url": "https://kafka.apache.org/44/operations/eligible-leader-replicas/",
+            "source": "Apache Kafka docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "The Kafka 4.4 documentation explains when a replica outside the ISR can safely lead. It gives the election order and the defaults for new clusters. It does not reconstruct the Jepsen test.",
+            "covers": [
+              "Data loss"
+            ]
+          },
+          {
+            "id": "k6.2.link.topic-configs-44",
+            "title": "Topic Configs",
+            "url": "https://kafka.apache.org/44/configuration/topic-configs/",
+            "source": "Apache Kafka docs",
+            "type": "docs",
+            "date": "current docs (checked 2026-12-22)",
+            "visual": "",
+            "about": "Check `retention.ms`, `retention.bytes` and `segment.ms` for the current rules on deleting whole segments. The reference also defines `max.message.bytes`. It does not explain how to size a cluster.",
+            "covers": [
+              "Disks, retention and replay"
+            ]
+          }
+        ],
+        "notRecommended": [
+          {
+            "id": "k6.2.link.datadriven-roundup",
+            "title": "3 Data Pipeline Postmortems of 2026: Data Engineer Lessons",
+            "url": "https://datadriven.io/blog/3-data-pipeline-postmortems-of-2026-data-engineer-lessons",
+            "source": "DataDriven blog (Jeff Wahl)",
+            "type": "article",
+            "date": "2026-11-10",
+            "visual": "",
+            "about": "This article summarizes incidents at PostHog, Honeycomb and Fullstory and gives interview advice. It offers no first-hand evidence from the affected systems.",
+            "covers": [
+              "Disks, retention and replay"
+            ],
+            "reason": "The author could not confirm some details, including part of the Fullstory timeline. Read the original PostHog and Honeycomb reports in this topic."
+          }
+        ]
+      },
+      "blogs": [
+        {
+          "id": "k6.2.blog.uber-ureplicator",
+          "title": "uReplicator: Uber Engineering’s Robust Apache Kafka Replicator",
+          "url": "https://www.uber.com/us/en/blog/ureplicator-apache-kafka-replicator/",
+          "company": "Uber",
+          "source": "Uber Engineering blog (Chinmay Soman)",
+          "date": "2016-08-04",
+          "problem": "Uber used MirrorMaker from Kafka 0.8.2 to copy data between data centers. Some rebalances paused replication for about 5 to 10 minutes. Consumers sometimes gave up after 32 attempts. When replication resumed, the backlog caused traffic spikes and outages.",
+          "change": "Uber built uReplicator. An Apache Helix controller assigns partitions to workers. Workers can add partitions without stopping replication across the cluster.",
+          "result": "Uber reported an outage of some kind almost every week with MirrorMaker. It observed zero production issues with uReplicator in about eight months of use.",
+          "covers": [
+            "Replication across clusters"
+          ]
+        }
+      ],
+      "choose": null,
+      "concerns": [],
+      "questions": [
+        {
+          "id": "k6.2.q.poison-pill",
+          "q": "A partition’s lag keeps growing. The consumer logs show the same deserialization error at the same offset after every restart. What went wrong?",
+          "a": "A poison pill probably blocks the partition. The consumer cannot decode the record and restarts from a committed offset at or before it. A schema registry cannot protect a consumer if a producer bypasses the schema checks.\n\n- Save the raw record, its key, partition and offset for investigation.\n- Stop the group before a manual reset. Check for earlier unprocessed records before moving past the bad offset on that partition alone.\n- Handle deserialization failures, write unreadable records to a dead-letter topic and alert on them (K2.4, K3.2)."
+        },
+        {
+          "id": "k6.2.q.reprocess-after-quiet",
+          "q": "A classic consumer group stopped for eight days. On restart, it processed months of old records again. What went wrong?",
+          "a": "Kafka can expire offsets after a group stays empty for `offsets.retention.minutes` (seven days by default). A quiet topic alone does not cause expiry while a classic group stays active and subscribed. Check whether the group still has a committed offset.\n\nWithout one, `auto.offset.reset=earliest` starts at the oldest available record. With `latest`, the consumer skips the existing backlog. Set offset retention longer than planned stops and make processing safe to repeat (K2.4)."
+        },
+        {
+          "id": "k6.2.q.max-message-size",
+          "q": "A team raises the message size limit on its main cluster. Replication to another cluster then stops. What goes wrong if you change only one limit?",
+          "a": "The source can accept batches that the mirror cannot send or the target cannot store. The Java producer’s `max.request.size` limits requests and effectively caps uncompressed batches. The target checks batch size after compression against `message.max.bytes` or the topic override `max.message.bytes`.\n\nWikimedia missed both MirrorMaker and the analytics cluster in 2017. Datadog recommends checking consumers first, then brokers, then producers. Current Java consumers can fetch an oversized first batch to make progress. Check each client and alert if the target stops receiving records."
+        },
+        {
+          "id": "k6.2.q.rebalance-loop",
+          "q": "Each new owner of a partition starts the same work and then leaves the group. Why does the cycle repeat, and what could stop it?",
+          "a": "A member can lose its assignment if it waits longer than `max.poll.interval.ms` between polls. Missed heartbeats can also cause a session timeout. Without a new commit, its successor can repeat the same slow work. At Wikimedia, a regular expression held Python’s global interpreter lock and prevented heartbeats.\n\n- Limit the time for each record and isolate inputs that exceed the limit.\n- Reduce `max.poll.records` if the whole batch takes too long. This cannot fix one record that blocks indefinitely.\n- If workers handle slow records, keep polling and commit only through consecutive completed records in each partition (K2.3, K2.5)."
+        },
+        {
+          "id": "k6.2.q.upgrade-acks",
+          "q": "During an upgrade, a team changes `acks` from `all` to `1` to reduce errors. It then restarts a leader. What can go wrong?",
+          "a": "With `acks=1`, the leader acknowledges a local write without waiting for followers. If a follower takes over before copying the write, the cluster can lose it. A restart alone does not guarantee data loss.\n\nIn 2015, a compression bug roughly quadrupled Wikimedia’s data volume. Replicas fell behind, and the team lost data after restarting a leader with no in-sync follower for some partitions. Pause the upgrade, keep `acks=all` and inspect each partition’s ISR. Check that enough replicas will remain in sync to meet `min.insync.replicas` after the restart (K5.1)."
+        },
+        {
+          "id": "k6.2.q.zone-cleanup",
+          "q": "A zone drill succeeds, but cleanup leaves partitions without leaders. How can this happen with three replicas in three zones?",
+          "a": "One zone fails, and new brokers start in the surviving zones. During cleanup, the team removes both remaining in-sync copies of a partition before replacements catch up. Honeycomb’s smaller test clusters did not expose this risk.\n\n- Check the ISR of every affected partition against the entire set of brokers you plan to remove.\n- Wait for replacements to catch up before each removal. Verify that the remaining ISR can support writes (K5.1, K5.5).\n- Test the procedure with production broker counts and placement. Prefer recovering a current replica over forcing an unclean election."
+        },
+        {
+          "id": "k6.2.q.unclean-loss",
+          "q": "How did Jepsen lose acknowledged writes with `acks=-1` in 2013? Which Kafka 4.4 settings would help today?",
+          "a": "`acks=-1` means all members of the ISR. After the ISR shrank to one, the leader alone acknowledged writes. When it lost contact with ZooKeeper, a stale replica took over. The test lost 520 of 987 acknowledged writes.\n\n- With three replicas, `min.insync.replicas=2` and `acks=all` prevent the lone leader from acknowledging new writes.\n- The default `unclean.leader.election.enable=false` prevents automatic election of a stale follower in this scenario.\n- With Eligible Leader Replicas (ELR), Kafka can track safe candidates outside the ISR when it falls below the minimum. Kafka enables ELR by default on new clusters from 4.1 onward.\n- Forcing an unclean election can still discard acknowledged writes. No setting restores data after all copies disappear (K5.1)."
+        },
+        {
+          "id": "k6.2.q.hanging-txn",
+          "q": "On one partition, `read_committed` consumers stop advancing while `read_uncommitted` consumers continue. What should you check before aborting a transaction?",
+          "a": "Check whether an open transaction holds back the last stable offset (LSO). A long transaction can be legitimate. A hanging transaction can also block reads and prevent compaction beyond the LSO.\n\n- For broker 1 in the local container, run `docker exec kafka /opt/kafka/bin/kafka-transactions.sh --bootstrap-server localhost:9092 find-hanging --broker-id 1`.\n- Compare the partition state with the coordinator state. Only consider a manual abort after confirming that the coordinator no longer tracks that transaction (KIP-664).\n- Transactions V2 addresses a related risk. With compatible producers, each transaction has a new epoch. By design, the broker rejects a delayed commit from an earlier transaction (KIP-890)."
+        }
+      ],
+      "explainers": [],
+      "practice": [
+        {
+          "id": "k6.2.pr.poison-pill",
+          "task": "Use Bash and a fresh Docker container for tasks 1 to 3. Start the broker and wait for it to accept requests.\n\n```bash\ndocker run -d --name kafka -p 9092:9092 apache/kafka:4.4.0\n```\n\nWrite two four-byte values. Read their bytes as integers.\n\n```bash\ndocker exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --topic pill --partitions 1 --replication-factor 1\nprintf '%s\\n' 1111 2222 | docker exec -i kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic pill\ndocker exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic pill --group pill-g --from-beginning --max-messages 2 --value-deserializer org.apache.kafka.common.serialization.IntegerDeserializer\n```\n\nNow write a 3-byte value and one more valid value. Run the consumer twice without automatic commits. Expect both reads to fail. Then describe the group.\n\n```bash\nprintf '%s\\n' abc 3333 | docker exec -i kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic pill\ndocker exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic pill --group pill-g --value-deserializer org.apache.kafka.common.serialization.IntegerDeserializer --command-property enable.auto.commit=false\ndocker exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic pill --group pill-g --value-deserializer org.apache.kafka.common.serialization.IntegerDeserializer --command-property enable.auto.commit=false\ndocker exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group pill-g\n```\n\nConfirm that the group has no active members and its offset is `2`. Skip that record and read again.\n\n```bash\ndocker exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --group pill-g --topic pill --reset-offsets --shift-by 1 --execute\ndocker exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic pill --group pill-g --max-messages 1 --value-deserializer org.apache.kafka.common.serialization.IntegerDeserializer\n```",
+          "check": "The first read prints `825307441` and `842150450`. Both attempts to read `abc` fail with `Size of data received by IntegerDeserializer is not 4`. The group shows `CURRENT-OFFSET` 2 and `LAG` 2. After the reset to offset 3, the consumer prints `858993459` for `3333`."
+        },
+        {
+          "id": "k6.2.pr.size-limits",
+          "task": "Model the Wikimedia size mismatch on one broker. Use the `kafka` container from task 1. Set one topic’s batch limit to 2,000,000 bytes and keep the default on the other. Try three sends with a 1,500,000-byte value. Expect the first and third sends to fail.\n\n```bash\ndocker exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --topic big-ok --partitions 1 --replication-factor 1 --config max.message.bytes=2000000\ndocker exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --topic big-mirror --partitions 1 --replication-factor 1\ndocker exec kafka /opt/kafka/bin/kafka-producer-perf-test.sh --bootstrap-server localhost:9092 --topic big-ok --num-records 1 --record-size 1500000 --throughput -1\ndocker exec kafka /opt/kafka/bin/kafka-producer-perf-test.sh --bootstrap-server localhost:9092 --topic big-ok --num-records 1 --record-size 1500000 --throughput -1 --command-property max.request.size=2000000\ndocker exec kafka /opt/kafka/bin/kafka-producer-perf-test.sh --bootstrap-server localhost:9092 --topic big-mirror --num-records 1 --record-size 1500000 --throughput -1 --command-property max.request.size=2000000\n```",
+          "check": "The first send reports `RecordTooLargeException` and names the producer’s `max.request.size`. The second reports `1 records sent`. The third reports `RecordTooLargeException` because the broker rejects the batch on `big-mirror`. Both failed runs report `0 records sent`."
+        },
+        {
+          "id": "k6.2.pr.offset-loss",
+          "task": "Simulate an offset expiry with the default `auto.offset.reset=latest`. Use the `kafka` container from task 1. Read five records, produce three more and delete the group’s offset. Expect the next read to time out.\n\n```bash\ndocker exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --topic quiet --partitions 1 --replication-factor 1\nprintf 'q%s\\n' 1 2 3 4 5 | docker exec -i kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic quiet\ndocker exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic quiet --group quiet-g --from-beginning --max-messages 5\nprintf 'q%s\\n' 6 7 8 | docker exec -i kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic quiet\ndocker exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --group quiet-g --topic quiet --delete-offsets\ndocker exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic quiet --group quiet-g --timeout-ms 10000\ndocker exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group quiet-g\n```\n\nCheck that the inactive group shows offset `8`. Move back three positions and recover the skipped records.\n\n```bash\ndocker exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --group quiet-g --topic quiet --reset-offsets --shift-by -3 --execute\ndocker exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic quiet --group quiet-g --max-messages 3\n```",
+          "check": "The first read prints `q1` to `q5`. After the deletion, the consumer prints no record and stops with a timeout. The group shows `CURRENT-OFFSET` 8 and `LAG` 0, so the group skipped `q6` to `q8`. After the shift, the consumer prints `q6`, `q7` and `q8`. With `earliest`, the consumer would read `q1` to `q8` again instead."
+        },
+        {
+          "id": "k6.2.pr.unclean-election",
+          "task": "Use a new, empty directory for this disposable cluster. This exercise deliberately loses data. Stop the single broker from task 1 and start the Apache Kafka 4.4.0 Compose example.\n\n```bash\ndocker stop kafka\ncurl -fsSLO https://raw.githubusercontent.com/apache/kafka/4.4.0/docker/examples/docker-compose-files/cluster/isolated/plaintext/docker-compose.yml\nIMAGE=apache/kafka:4.4.0 docker compose up -d\ndocker exec kafka-3 /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka-3:19092\n```\n\nThe first check can fail during startup. Repeat the broker check until it lists IDs 4, 5 and 6. They correspond to `kafka-1`, `kafka-2` and `kafka-3`. Create one partition on brokers 4 and 5.\n\n```bash\ndocker exec kafka-3 /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka-3:19092 --create --topic lossy --replica-assignment 4:5 --config min.insync.replicas=1\ndocker exec kafka-3 /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka-3:19092 --describe --topic lossy\n```\n\nRepeat the description until broker 4 leads and `Isr` includes both 4 and 5. Write three records and stop broker 5.\n\n```bash\nprintf 'r%s\\n' 1 2 3 | docker exec -i kafka-3 /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka-3:19092 --topic lossy --command-property acks=all\ndocker stop kafka-2\ndocker exec kafka-3 /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka-3:19092 --describe --topic lossy\n```\n\nWait until `Isr` shows only 4. Write three more records. Confirm that all six exist before stopping broker 4.\n\n```bash\nprintf 'r%s\\n' 4 5 6 | docker exec -i kafka-3 /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka-3:19092 --topic lossy --command-property acks=all\ndocker exec kafka-3 /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka-3:19092 --topic lossy --partition 0 --offset earliest --max-messages 6 --timeout-ms 10000\n```\n\nStop broker 4 and restart broker 5.\n\n```bash\ndocker stop kafka-1\ndocker start kafka-2\ndocker exec kafka-3 /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka-3:19092\ndocker exec kafka-3 /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka-3:19092 --describe --topic lossy\n```\n\nRepeat the checks until broker 5 appears and the partition shows `Leader: none`. Force an unclean election on this test partition alone.\n\n```bash\ndocker exec kafka-3 /opt/kafka/bin/kafka-leader-election.sh --bootstrap-server kafka-3:19092 --election-type unclean --topic lossy --partition 0\ndocker exec kafka-3 /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka-3:19092 --describe --topic lossy\n```\n\nWait for `Leader: 5`. Write `r7` and restart broker 4.\n\n```bash\nprintf 'r7\\n' | docker exec -i kafka-3 /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka-3:19092 --topic lossy --command-property acks=all\ndocker start kafka-1\ndocker exec kafka-3 /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka-3:19092 --describe --topic lossy\n```\n\nRepeat the description until the ISR includes both replicas. Read until the consumer times out, then remove the disposable cluster.\n\n```bash\ndocker exec kafka-3 /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka-3:19092 --topic lossy --partition 0 --offset earliest --timeout-ms 10000\nIMAGE=apache/kafka:4.4.0 docker compose down\n```",
+          "check": "Before the election, the first read prints `r1` through `r6`. Broker 4 alone acknowledged the last three because the minimum ISR size was one. Broker 5 missed those writes. After the election and recovery, the second read prints only `r1`, `r2`, `r3` and `r7`."
+        }
+      ]
+    }
+  ]
+}
