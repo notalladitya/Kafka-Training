@@ -18,6 +18,9 @@
   --ifm-color-primary-lightest: #8dd3e6;
 }
 
+/* A long file path in a link title must wrap on a phone. */
+article a { overflow-wrap: anywhere; }
+
 /* ---------- Progress (design: slim Redis-red bars, muted numbers, green check) ---------- */
 input[type='checkbox'] { accent-color: var(--ifm-color-primary); }
 

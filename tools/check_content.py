@@ -6,7 +6,9 @@ changes. --links additionally checks external resources over HTTP.
 """
 import argparse
 import json
+import random
 import re
+import socket
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -21,7 +23,7 @@ TYPES = "docs tutorial article video course book reference repo talk interactive
 VISUALS = ["", "diagram", "interactive", "video"]
 LEVELS = ["basic", "moderate", "expert", "more", "notRecommended"]
 # Hosts that answer scripts with a bot check (HTTP 403) but open in a browser. A 403 there is a warning.
-BOT_CHECK_HOSTS = {"developers.redhat.com", "forum.confluent.io"}
+BOT_CHECK_HOSTS = {"developers.redhat.com", "forum.confluent.io", "careersatdoordash.com"}
 SLUG = r"[a-z0-9-]+"
 CODE = re.compile(r"^\s*?(~~~+|```+)[^\n]*\n.*?^\s*?\1\s*$|(`+)[^`]*?\2", re.M | re.S)
 MARKDOWN_LINK = re.compile(r"!?\[([^\]]*)\]\((?:[^()\n]|\([^()\n]*\))*\)")
@@ -85,8 +87,19 @@ def load_phases(manifest):
             raise ValueError(f"{path}: {exc}") from exc
 
 
+def one_address_per_family(*args, resolve=socket.getaddrinfo, **kwargs):
+    """Return one random IPv4 and one random IPv6 address.
+
+    The socket timeout applies to each address. A dead host with 12 addresses
+    would need 12 timeouts for each attempt. A retry can use another address.
+    """
+    found = resolve(*args, **kwargs)
+    random.shuffle(found)
+    return sorted({row[0]: row for row in found}.values(), key=lambda row: row[0])
+
+
 def probe(url):
-    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
                # Some sites (for example uber.com) answer 406 without browser Accept headers.
                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                "Accept-Language": "en-US,en;q=0.9"}
@@ -104,6 +117,23 @@ def probe(url):
         except (OSError, HTTPException, ValueError, OverflowError) as exc:
             attempts.append(f"{method} {exc}")
     return False, " -> ".join(attempts)
+
+
+def probe_all(urls):
+    """Probe each URL. Each host has its own small pool, so a slow host does not delay the others."""
+    pools = {}
+    try:
+        jobs = {}
+        for url in urls:
+            host = urlsplit(url).hostname
+            if host not in pools:
+                pools[host] = ThreadPoolExecutor(max_workers=2 if host == "github.com" else 4)
+            jobs[url] = pools[host].submit(probe, url)
+        for url, job in jobs.items():
+            yield url, job.result()
+    finally:
+        for pool in pools.values():
+            pool.shutdown(cancel_futures=True)
 
 
 class Checker:
@@ -282,14 +312,14 @@ class Checker:
             for ident in sorted(locked - self.ids):
                 self.report(ident, "id", "missing locked ID")
         if args.links:
-            with ThreadPoolExecutor(max_workers=6) as pool:
-                for url, (ok, result) in zip(self.urls, pool.map(probe, self.urls)):
-                    for ident, field in self.urls[url]:
-                        if ok:
-                            print(f"{ident} {field}: {url} -> {result}")
-                        else:
-                            bot = " 403 " in result and urlsplit(url).hostname in BOT_CHECK_HOSTS
-                            self.report(ident, field, f"{url} -> {result}" + (" (bot check; opens in a browser)" if bot else ""), url in self.excluded_urls or bot)
+            socket.getaddrinfo = one_address_per_family
+            for url, (ok, result) in probe_all(self.urls):
+                for ident, field in self.urls[url]:
+                    if ok:
+                        print(f"{ident} {field}: {url} -> {result}")
+                    else:
+                        bot = " 403 " in result and urlsplit(url).hostname in BOT_CHECK_HOSTS
+                        self.report(ident, field, f"{url} -> {result}" + (" (bot check; opens in a browser)" if bot else ""), url in self.excluded_urls or bot)
         if args.update_lock and not self.errors:
             args.lock.write_text("".join(f"{i}\n" for i in sorted(self.ids)), encoding="utf-8", newline="\n")
 
